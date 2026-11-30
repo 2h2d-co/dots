@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+## [0.0.11] - 2026-11-30
+
 ### Security
 
 - Built with Go 1.27.4, which fixes CVE-2026-97033 to CVE-2026-97043 and CVE-2026-97054 in the Go
