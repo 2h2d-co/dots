@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+## [0.0.12] - 2026-12-09
+
 ### Fixed
 
 - Compare only the executable bit when checking profile repository files against the profile
