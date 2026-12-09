@@ -112,7 +112,7 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 			classifyRepoRecordError(&report, record.Path, err)
 			continue
 		}
-		if current.SHA256 != record.SHA256 || current.Mode != record.Mode || current.Size != record.Size {
+		if current.SHA256 != record.SHA256 || !repoModeMatches(current.Mode, record.Mode) || current.Size != record.Size {
 			report.Repo = append(report.Repo, statusItem{Kind: kindRepoModified, Path: record.Path})
 		}
 	}
@@ -320,6 +320,12 @@ func classifyRepoRecordError(report *statusReport, trackedPath string, err error
 		return
 	}
 	report.Repo = append(report.Repo, statusItem{Kind: kindRepoUnsupported, Path: trackedPath, Detail: err.Error()})
+}
+
+// repoModeMatches compares only the executable state that Git preserves across clones.
+// Exact permission bits in the profile database remain authoritative for home destinations.
+func repoModeMatches(currentMode, recordMode int64) bool {
+	return (currentMode&0o111 != 0) == (recordMode&0o111 != 0)
 }
 
 func (r *statusReport) sort() {

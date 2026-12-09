@@ -318,6 +318,54 @@ func TestAnalyzeStatusReturnsDestinationPermissionError(t *testing.T) {
 	}
 }
 
+func TestAnalyzeStatusRepoModeComparesExecutableState(t *testing.T) {
+	t.Parallel()
+
+	rt := newStatusTestRuntime(t)
+	secretRecord := testFileRecordWithMode(".config/npm/npmrc", "registry=https://registry.npmjs.org/\n", 0o600)
+	regularRecord := testFileRecordWithMode(".zshrc", "shell\n", 0o644)
+	execRecord := testFileRecordWithMode(".local/bin/tool", "#!/bin/sh\n", 0o755)
+	destDriftRecord := testFileRecordWithMode(".config/gh/config.yml", "git_protocol: ssh\n", 0o600)
+
+	// Simulate git checkout under umask 0002 (non-executable 0664, executable 0775)
+	// and 0644 checkout of a 0600 file.
+	writeUnitFile(t, repoFilePath(rt, secretRecord.Path), "registry=https://registry.npmjs.org/\n", 0o664)
+	writeUnitFile(t, repoFilePath(rt, regularRecord.Path), "shell\n", 0o664)
+	writeUnitFile(t, repoFilePath(rt, execRecord.Path), "#!/bin/sh\n", 0o775)
+	writeUnitFile(t, repoFilePath(rt, destDriftRecord.Path), "git_protocol: ssh\n", 0o644)
+
+	// Destinations match exact recorded modes except destDriftRecord, which drifted in $HOME.
+	writeUnitFile(t, destinationPath(rt, secretRecord.Path), "registry=https://registry.npmjs.org/\n", 0o600)
+	writeUnitFile(t, destinationPath(rt, regularRecord.Path), "shell\n", 0o644)
+	writeUnitFile(t, destinationPath(rt, execRecord.Path), "#!/bin/sh\n", 0o755)
+	writeUnitFile(t, destinationPath(rt, destDriftRecord.Path), "git_protocol: ssh\n", 0o644)
+
+	records := []FileRecord{secretRecord, regularRecord, execRecord, destDriftRecord}
+	populateStatusDatabases(t, rt, records, records)
+
+	report, _, err := analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() error = %v", err)
+	}
+	if len(report.Repo) != 0 {
+		t.Fatalf("report.Repo = %+v, want no repo drift for non-executable permission differences", report.Repo)
+	}
+	assertStatusItem(t, report.Home, kindHomeChanged, destDriftRecord.Path)
+
+	// Flipping the executable bit in the repo working tree still triggers repo drift.
+	chmodUnitFile(t, repoFilePath(rt, regularRecord.Path), 0o755)
+	chmodUnitFile(t, repoFilePath(rt, execRecord.Path), 0o644)
+
+	report, _, err = analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() after exec bit flip error = %v", err)
+	}
+	assertStatusItem(t, report.Repo, kindRepoModified, regularRecord.Path)
+	assertStatusItem(t, report.Repo, kindRepoModified, execRecord.Path)
+	assertNoStatusItem(t, report.Repo, kindRepoModified, secretRecord.Path)
+	assertNoStatusItem(t, report.Repo, kindRepoModified, destDriftRecord.Path)
+}
+
 func newStatusTestRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	root := t.TempDir()
@@ -382,10 +430,14 @@ func populateTrackedDirs(t *testing.T, rt *Runtime, dirs []TrackedDirRecord) {
 }
 
 func testFileRecord(path string, content string) FileRecord {
+	return testFileRecordWithMode(path, content, 0o644)
+}
+
+func testFileRecordWithMode(path string, content string, mode int64) FileRecord {
 	return FileRecord{
 		Path:   path,
 		SHA256: sha256Hex(content),
-		Mode:   0o644,
+		Mode:   mode,
 		Size:   int64(len(content)),
 	}
 }

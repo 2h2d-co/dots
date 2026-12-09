@@ -64,3 +64,77 @@ func TestApplyAdoptsMatchingDestinationWithoutTouchingFile(t *testing.T) {
 		Size:    record.Size,
 	}})
 }
+
+func TestApplyUsesRecordedModeWhenRepoPermissionsDifferAcrossClone(t *testing.T) {
+	t.Parallel()
+
+	rt := newStatusTestRuntime(t)
+	secretRecord := testFileRecordWithMode(".config/npm/npmrc", "registry=https://registry.npmjs.org/\n", 0o600)
+	regularRecord := testFileRecordWithMode(".zshrc", "shell\n", 0o644)
+	writeUnitFile(t, repoFilePath(rt, secretRecord.Path), "registry=https://registry.npmjs.org/\n", 0o664)
+	writeUnitFile(t, repoFilePath(rt, regularRecord.Path), "shell\n", 0o664)
+	populateStatusDatabases(t, rt, []FileRecord{secretRecord, regularRecord}, nil)
+
+	var out bytes.Buffer
+	if err := applyProfile(rt, applyOptions{}, &out); err != nil {
+		t.Fatalf("applyProfile() error = %v, output = %q", err, out.String())
+	}
+
+	secretInfo, err := os.Stat(destinationPath(rt, secretRecord.Path))
+	if err != nil {
+		t.Fatalf("stat applied secret file: %v", err)
+	}
+	if secretInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("applied secret mode = %o, want 600", secretInfo.Mode().Perm())
+	}
+	regularInfo, err := os.Stat(destinationPath(rt, regularRecord.Path))
+	if err != nil {
+		t.Fatalf("stat applied regular file: %v", err)
+	}
+	if regularInfo.Mode().Perm() != 0o644 {
+		t.Fatalf("applied regular mode = %o, want 644", regularInfo.Mode().Perm())
+	}
+
+	report, _, err := analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() after apply error = %v", err)
+	}
+	if report.dirty() {
+		t.Fatalf("status after apply should be clean: %+v", report)
+	}
+
+	// Destination permission drift is still detected, repaired by apply --force,
+	// and syncable via sync.
+	chmodUnitFile(t, destinationPath(rt, secretRecord.Path), 0o644)
+	report, _, err = analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() after destination chmod error = %v", err)
+	}
+	assertStatusItem(t, report.Home, kindHomeChanged, secretRecord.Path)
+
+	out.Reset()
+	if err := applyProfile(rt, applyOptions{Force: true}, &out); err != nil {
+		t.Fatalf("applyProfile(--force) error = %v, output = %q", err, out.String())
+	}
+	repairedInfo, err := os.Stat(destinationPath(rt, secretRecord.Path))
+	if err != nil {
+		t.Fatalf("stat repaired destination file: %v", err)
+	}
+	if repairedInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("repaired destination mode = %o, want 600", repairedInfo.Mode().Perm())
+	}
+
+	// Changing destination mode again and running sync records the new destination mode.
+	chmodUnitFile(t, destinationPath(rt, secretRecord.Path), 0o644)
+	out.Reset()
+	if err := syncProfile(rt, syncOptions{}, &out); err != nil {
+		t.Fatalf("syncProfile() error = %v, output = %q", err, out.String())
+	}
+	report, _, err = analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() after sync error = %v", err)
+	}
+	if report.dirty() {
+		t.Fatalf("status after sync should be clean: %+v", report)
+	}
+}

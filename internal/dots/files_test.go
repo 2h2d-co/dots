@@ -178,6 +178,11 @@ func writeUnitFile(t *testing.T, path string, content string, mode os.FileMode) 
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
+	chmodUnitFile(t, path, mode)
+}
+
+func chmodUnitFile(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
 	if err := os.Chmod(path, mode); err != nil {
 		t.Fatalf("chmod %s: %v", path, err)
 	}

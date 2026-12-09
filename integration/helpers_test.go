@@ -140,6 +140,13 @@ func writeFile(t *testing.T, path string, content string, mode os.FileMode) {
 	}
 }
 
+func chmodFile(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("chmod %s: %v", path, err)
+	}
+}
+
 func setSQLiteProfileMetadata(t *testing.T, path, profile string) {
 	t.Helper()
 	withSQLiteDatabase(t, path, func(db *sql.DB) {

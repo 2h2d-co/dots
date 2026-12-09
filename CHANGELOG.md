@@ -6,6 +6,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+### Fixed
+
+- Compare only the executable bit when checking profile repository files against the profile
+  database, preventing false `profile file changed` drift after cloning onto hosts with different
+  umasks or checking out files recorded with non-default modes such as `0600`. Exact recorded modes
+  in the profile database remain authoritative when applying to and checking `$HOME`.
+
 ## [0.0.11] - 2026-11-30
 
 ### Security
