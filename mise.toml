@@ -9,7 +9,7 @@ minimum_release_age = "7d"
 hk = { version = "2.15.0", workflow = "release.yml", postinstall = "hk install --mise" }
 betterleaks = "1.10.1"
 cocogitto = "7.0.0"
-go = "1.27.4"
+go = "1.27.5"
 jactionlint = "2.7.0"
 zizmor = "1.33.1"
 golangci-lint = "2.15.0"

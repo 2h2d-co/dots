@@ -6,6 +6,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+### Security
+
+- Built with Go 1.27.5, which fixes CVE-2026-97044, CVE-2026-97047, CVE-2026-97048,
+  CVE-2026-97049, CVE-2026-97050, and CVE-2026-97053 in `net/http`, `net/http/httputil`,
+  `mime/multipart`, and `encoding/json`. `dots` imports `net/http`, `mime/multipart`, and
+  `encoding/json`.
+
 ## [0.0.12] - 2026-12-09
 
 ### Fixed
