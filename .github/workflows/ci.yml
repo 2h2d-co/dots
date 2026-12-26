@@ -69,7 +69,7 @@ jobs:
         with:
           version: "2026.12.10"
           install: true
-          install_args: --locked go hk betterleaks golangci-lint jactionlint zizmor
+          install_args: --locked go hk betterleaks golangci-lint github:jdx/arbitre zizmor
           cache: false
 
       - name: Run shared hk checks

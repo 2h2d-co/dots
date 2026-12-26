@@ -1,25 +1,21 @@
 title = "dots Betterleaks policy"
-betterleaksMinVersion = "v1.9.0"
+minVersion = "2.0.0"
+
+# Ignore the Betterleaks generic password rule identifier and the synthetic npmrc password
+# integration fixture.
+filter = '''
+(
+  finding.rule_id == "generic-password" &&
+  matchesAny(attributes["path"], [`^internal/dots/secrets\.go$`]) &&
+  matchesAny(finding.line, [`^\s*betterleaksRuleGenericPassword\s*=\s*"generic-password"\s*$`])
+)
+||
+(
+  finding.rule_id == "generic-password" &&
+  matchesAny(attributes["path"], [`^integration/secrets_test\.go$`]) &&
+  matchesAny(finding.line, [`passwordValue`])
+)
+'''
 
 [extend]
 useDefault = true
-
-[[allowlists]]
-description = "Ignore the Betterleaks generic password rule identifier"
-targetRules = ["generic-password"]
-condition = "AND"
-paths = ["^internal/dots/secrets\\.go$"]
-regexTarget = "line"
-regexes = [
-  "^\\s*betterleaksRuleGenericPassword\\s*=\\s*\"generic-password\"\\s*$",
-]
-
-[[allowlists]]
-description = "Ignore the synthetic npmrc password integration fixture"
-targetRules = ["generic-password"]
-condition = "AND"
-paths = ["^integration/secrets_test\\.go$"]
-regexTarget = "line"
-regexes = [
-  "passwordValue",
-]
