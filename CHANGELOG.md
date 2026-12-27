@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+## [0.0.14] - 2026-12-27
+
 ### Changed
 
 - Scan for secrets with Betterleaks 2.0.3. Its default rules find more kinds of credentials, and files
