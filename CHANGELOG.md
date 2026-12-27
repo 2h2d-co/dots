@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+### Changed
+
+- Scan for secrets with Betterleaks 2.0.3. Its default rules find more kinds of credentials, and files
+  with a binary format are scanned too. `dots` never contacts credential providers.
+
 ## [0.0.13] - 2026-12-10
 
 ### Security

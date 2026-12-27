@@ -15,18 +15,23 @@ import (
 	"strings"
 	"sync"
 
-	betterleaksconfig "github.com/betterleaks/betterleaks/config"
-	"github.com/betterleaks/betterleaks/detect"
-	"github.com/betterleaks/betterleaks/sources"
+	betterleaksconfig "github.com/betterleaks/betterleaks/v2/config"
+	"github.com/betterleaks/betterleaks/v2/report"
+	"github.com/betterleaks/betterleaks/v2/scan"
+	"github.com/betterleaks/betterleaks/v2/sources"
 )
 
 const (
 	betterleaksRuleGenericAPIKey   = "generic-api-key"
 	betterleaksRuleGenericPassword = "generic-password"
 	betterleaksRuleNPMToken        = "npm-access-token"
+
+	secretScanMaxDecodeDepth = 5
 )
 
-var betterleaksScanMu sync.Mutex
+// secretScanner compiles the default rules once. The scanner is safe for concurrent use and never
+// contacts credential providers.
+var secretScanner = sync.OnceValues(newSecretScanner)
 
 type canonicalHomeFile struct {
 	Content []byte
@@ -131,48 +136,43 @@ func canonicalizeHomeContent(trackedPath string, content []byte, enforceClean bo
 }
 
 func scanSecrets(trackedPath string, content []byte) ([]secretFindingSummary, error) {
-	betterleaksScanMu.Lock()
-	defer betterleaksScanMu.Unlock()
-
-	cfg, err := defaultBetterleaksConfig()
+	scanner, err := secretScanner()
 	if err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
-	detector := detect.NewDetectorContext(ctx, cfg, detect.ValidationOptions{})
-	detector.MaxDecodeDepth = 5
 
+	// The source sets no prefilter, so files that Betterleaks skips by path are scanned too.
+	source := &sources.Reader{
+		Content:    bytes.NewReader(content),
+		Attributes: map[string]string{sources.AttrPath: path.Clean(trackedPath)},
+	}
 	summaries := make([]secretFindingSummary, 0)
-	for result := range detector.Run(ctx, &sources.File{
-		Content: bytes.NewReader(content),
-		Path:    path.Clean(trackedPath),
-	}) {
-		if result.Err != nil {
-			return nil, fmt.Errorf("scan %s for secrets: %w", trackedPath, result.Err)
-		}
-		finding := result.Finding
-		summaryPath := finding.File
-		if summaryPath == "" {
-			summaryPath = trackedPath
-		}
+	if _, err := scanner.Scan(context.Background(), source, func(finding report.Finding) error {
 		summaries = append(summaries, secretFindingSummary{
-			Path:        summaryPath,
+			Path:        trackedPath,
 			RuleID:      finding.RuleID,
 			Description: finding.Description,
-			StartLine:   finding.StartLine,
-			EndLine:     finding.EndLine,
+			StartLine:   finding.Location.StartLine,
+			EndLine:     finding.Location.EndLine,
 		})
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("scan %s for secrets: %w", trackedPath, err)
 	}
 	sortSecretFindings(summaries)
 	return summaries, nil
 }
 
-func defaultBetterleaksConfig() (*betterleaksconfig.Config, error) {
+func newSecretScanner() (*scan.Scanner, error) {
 	cfg, err := betterleaksconfig.Default()
 	if err != nil {
 		return nil, fmt.Errorf("load Betterleaks default config: %w", err)
 	}
-	return cfg, nil
+	scanner, err := scan.New(cfg, scan.WithMaxDecodeDepth(secretScanMaxDecodeDepth))
+	if err != nil {
+		return nil, fmt.Errorf("create Betterleaks scanner: %w", err)
+	}
+	return scanner, nil
 }
 
 func shouldScanCanonicalContent(trackedPath string, content []byte, enforceClean bool) bool {
