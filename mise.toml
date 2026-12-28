@@ -13,7 +13,7 @@ go = "1.27.5"
 "github:jdx/arbitre" = "3.1.0"
 zizmor = "1.33.1"
 golangci-lint = "2.16.0"
-goreleaser = "2.20.6"
+goreleaser = "2.20.7"
 
 [shell_alias]
 "dots:local" = "go run ."
