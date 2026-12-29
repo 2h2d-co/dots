@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+## [0.0.15] - 2026-12-29
+
 ### Added
 
 - Track symlinks living in `$HOME` as first-class symlink entries while continuing to copy regular
