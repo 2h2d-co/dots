@@ -88,6 +88,65 @@ func TestRenderDiffEntriesOmitsIdenticalEntry(t *testing.T) {
 	}
 }
 
+func TestRenderDiffEntriesForSymlinksAndTypeTransitions(t *testing.T) {
+	t.Parallel()
+
+	entries := []diffEntry{
+		{
+			Path:       ".pi/agent/new-link",
+			NewKind:    entryKindSymlink,
+			NewContent: []byte("../../.agents/AGENTS.md"),
+		},
+		{
+			Path:       ".pi/agent/updated-link",
+			OldKind:    entryKindSymlink,
+			NewKind:    entryKindSymlink,
+			OldContent: []byte("../../.agents/OLD.md"),
+			NewContent: []byte("../../.agents/NEW.md"),
+			OldExists:  true,
+		},
+		{
+			Path:       ".pi/agent/file-to-link",
+			OldKind:    entryKindFile,
+			NewKind:    entryKindSymlink,
+			OldContent: []byte("plain text\n"),
+			NewContent: []byte("../../.agents/AGENTS.md"),
+			OldMode:    0o644,
+			OldExists:  true,
+		},
+		{
+			Path:       ".pi/agent/link-to-file",
+			OldKind:    entryKindSymlink,
+			NewKind:    entryKindFile,
+			OldContent: []byte("../../.agents/AGENTS.md"),
+			NewContent: []byte("regular now\n"),
+			NewMode:    0o644,
+			OldExists:  true,
+		},
+	}
+
+	patch, err := renderDiffEntries(entries)
+	if err != nil {
+		t.Fatalf("renderDiffEntries(symlinks) error = %v", err)
+	}
+	for _, want := range []string{
+		"diff --git a/.pi/agent/new-link b/.pi/agent/new-link\nnew file mode 120000\n",
+		"+../../.agents/AGENTS.md\n",
+		"diff --git a/.pi/agent/updated-link b/.pi/agent/updated-link\nindex ",
+		" 120000\n",
+		"-../../.agents/OLD.md\n",
+		"+../../.agents/NEW.md\n",
+		"diff --git a/.pi/agent/file-to-link b/.pi/agent/file-to-link\nold mode 100644\nnew mode 120000\n",
+		"-plain text\n",
+		"diff --git a/.pi/agent/link-to-file b/.pi/agent/link-to-file\nold mode 120000\nnew mode 100644\n",
+		"+regular now\n",
+	} {
+		if !strings.Contains(patch, want) {
+			t.Fatalf("symlink diff patch missing %q\npatch:\n%s", want, patch)
+		}
+	}
+}
+
 func TestBuildApplyDiffPlanIncludesForceConflicts(t *testing.T) {
 	t.Parallel()
 

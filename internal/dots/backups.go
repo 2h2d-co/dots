@@ -118,7 +118,7 @@ func backupRepoFile(path string, backups *backupSetWriter, trackedPath string) e
 	if err != nil {
 		return fmt.Errorf("stat repo file %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() {
+	if !isSupportedEntryMode(info.Mode()) {
 		return fmt.Errorf("unsupported repo file type at %s", path)
 	}
 	backupPath, err := backups.backupPath(backupOriginRepo, trackedPath)

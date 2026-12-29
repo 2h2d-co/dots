@@ -2,8 +2,11 @@ package dots
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +61,7 @@ func TestApplyAdoptsMatchingDestinationWithoutTouchingFile(t *testing.T) {
 	}
 	assertStateRecords(t, stateRecords, []StateRecord{{
 		Path:    record.Path,
+		Kind:    entryKindFile,
 		SHA256:  record.SHA256,
 		RepoSHA: record.SHA256,
 		Mode:    record.Mode,
@@ -136,5 +140,70 @@ func TestApplyUsesRecordedModeWhenRepoPermissionsDifferAcrossClone(t *testing.T)
 	}
 	if report.dirty() {
 		t.Fatalf("status after sync should be clean: %+v", report)
+	}
+}
+
+func TestApplyHandlesSymlinksAndTypeTransitionsWithBackup(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	rt := newStatusTestRuntime(t)
+	linkRecord := writeRepoTrackedSymlink(t, rt, ".pi/agent/AGENTS.md", "../../.agents/AGENTS.md")
+	fileRecordEntry := writeRepoTrackedFile(t, rt, ".pi/agent/config", "regular content\n")
+
+	// Start with type conflicts at destination (regular file where symlink belongs, symlink where regular file belongs).
+	writeDestinationFile(t, rt, linkRecord.Path, "local file\n")
+	createUnitSymlink(t, "/local/target", destinationPath(rt, fileRecordEntry.Path))
+	populateStatusDatabases(t, rt, []FileRecord{linkRecord, fileRecordEntry}, nil)
+
+	var out bytes.Buffer
+	err := applyProfile(rt, applyOptions{}, &out)
+	var exitErr ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 1 || !exitErr.Silent {
+		t.Fatalf("plain apply on type conflict error = %v, want silent exit 1", err)
+	}
+
+	out.Reset()
+	if err := applyProfile(rt, applyOptions{Force: true}, &out); err != nil {
+		t.Fatalf("applyProfile(--force) error = %v, output = %q", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Backups written to:") {
+		t.Fatalf("apply --force output missing backup line: %q", out.String())
+	}
+
+	gotTarget, err := os.Readlink(destinationPath(rt, linkRecord.Path))
+	if err != nil {
+		t.Fatalf("readlink applied symlink: %v", err)
+	}
+	if gotTarget != "../../.agents/AGENTS.md" {
+		t.Fatalf("applied symlink target = %q, want ../../.agents/AGENTS.md", gotTarget)
+	}
+	assertFileContent(t, destinationPath(rt, fileRecordEntry.Path), "regular content\n")
+
+	// Verify both displaced destination entries (regular file AND symlink) were backed up safely.
+	sets, err := os.ReadDir(filepath.Join(rt.StateDir, "backups", rt.Profile))
+	if err != nil || len(sets) != 1 {
+		t.Fatalf("read backup sets: entries=%v err=%v", sets, err)
+	}
+	setRoot := filepath.Join(rt.StateDir, "backups", rt.Profile, sets[0].Name(), backupOriginHome)
+	fileBackup := filepath.Join(setRoot, base64.RawURLEncoding.EncodeToString([]byte(linkRecord.Path)), backupPayload)
+	assertFileContent(t, fileBackup, "local file\n")
+	symlinkBackup := filepath.Join(setRoot, base64.RawURLEncoding.EncodeToString([]byte(fileRecordEntry.Path)), backupPayload)
+	backedTarget, err := os.Readlink(symlinkBackup)
+	if err != nil {
+		t.Fatalf("readlink backed up symlink: %v", err)
+	}
+	if backedTarget != "/local/target" {
+		t.Fatalf("backed up symlink target = %q, want /local/target", backedTarget)
+	}
+
+	report, _, err := analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() after forced apply error = %v", err)
+	}
+	if report.dirty() {
+		t.Fatalf("status after forced apply should be clean: %+v", report)
 	}
 }

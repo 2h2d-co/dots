@@ -28,6 +28,8 @@ type diffPlan struct {
 
 type diffEntry struct {
 	Path       string
+	OldKind    string
+	NewKind    string
 	OldContent []byte
 	NewContent []byte
 	OldMode    int64
@@ -102,12 +104,13 @@ func buildApplyDiffPlan(rt *Runtime, report statusReport, records []FileRecord) 
 		}
 		switch item.Kind {
 		case kindPendingCreate:
-			newContent, err := readDiffFile(repoFilePath(rt, item.Path))
+			newContent, newKind, err := readDiffSource(repoFilePath(rt, item.Path))
 			if err != nil {
 				return diffPlan{}, err
 			}
 			plan.Entries = append(plan.Entries, diffEntry{
 				Path:       item.Path,
+				NewKind:    newKind,
 				NewContent: newContent,
 				NewMode:    record.Mode,
 			})
@@ -175,12 +178,13 @@ func buildSyncDiffPlan(rt *Runtime, report statusReport, records []FileRecord) (
 		}
 	}
 	for _, item := range syncPlan.Adds {
-		newContent, newMode, err := readCanonicalDiffFile(item.Path, destinationPath(rt, item.Path))
+		newContent, newKind, newMode, err := readCanonicalDiffFile(item.Path, destinationPath(rt, item.Path))
 		if err != nil {
 			return diffPlan{}, err
 		}
 		plan.Entries = append(plan.Entries, diffEntry{
 			Path:       item.Path,
+			NewKind:    newKind,
 			NewContent: newContent,
 			NewMode:    newMode,
 		})
@@ -193,16 +197,18 @@ func buildSyncDiffPlan(rt *Runtime, report statusReport, records []FileRecord) (
 }
 
 func applyUpdateDiffEntry(rt *Runtime, trackedPath string, record FileRecord) (diffEntry, error) {
-	oldContent, oldMode, err := readCanonicalDiffFile(trackedPath, destinationPath(rt, trackedPath))
+	oldContent, oldKind, oldMode, err := readCanonicalDiffFile(trackedPath, destinationPath(rt, trackedPath))
 	if err != nil {
 		return diffEntry{}, err
 	}
-	newContent, err := readDiffFile(repoFilePath(rt, trackedPath))
+	newContent, newKind, err := readDiffSource(repoFilePath(rt, trackedPath))
 	if err != nil {
 		return diffEntry{}, err
 	}
 	return diffEntry{
 		Path:       trackedPath,
+		OldKind:    oldKind,
+		NewKind:    newKind,
 		OldContent: oldContent,
 		NewContent: newContent,
 		OldMode:    oldMode,
@@ -212,16 +218,18 @@ func applyUpdateDiffEntry(rt *Runtime, trackedPath string, record FileRecord) (d
 }
 
 func syncUpdateDiffEntry(rt *Runtime, trackedPath string, record FileRecord) (diffEntry, error) {
-	oldContent, err := readDiffFile(repoFilePath(rt, trackedPath))
+	oldContent, oldKind, err := readDiffSource(repoFilePath(rt, trackedPath))
 	if err != nil {
 		return diffEntry{}, err
 	}
-	newContent, newMode, err := readCanonicalDiffFile(trackedPath, destinationPath(rt, trackedPath))
+	newContent, newKind, newMode, err := readCanonicalDiffFile(trackedPath, destinationPath(rt, trackedPath))
 	if err != nil {
 		return diffEntry{}, err
 	}
 	return diffEntry{
 		Path:       trackedPath,
+		OldKind:    oldKind,
+		NewKind:    newKind,
 		OldContent: oldContent,
 		NewContent: newContent,
 		OldMode:    record.Mode,
@@ -232,9 +240,9 @@ func syncUpdateDiffEntry(rt *Runtime, trackedPath string, record FileRecord) (di
 
 func conflictTypeDiffNote(item statusItem) string {
 	if item.Detail == "" {
-		return fmt.Sprintf("diff: destination is not a regular file: %s", item.Path)
+		return fmt.Sprintf("diff: destination is not a regular file or symlink: %s", item.Path)
 	}
-	return fmt.Sprintf("diff: destination is not a regular file: %s (%s)", item.Path, item.Detail)
+	return fmt.Sprintf("diff: destination is not a regular file or symlink: %s (%s)", item.Path, item.Detail)
 }
 
 func syncDiffNoteText(note syncPlanNote) string {
@@ -243,11 +251,11 @@ func syncDiffNoteText(note syncPlanNote) string {
 		return fmt.Sprintf("diff: %s is missing from $HOME; sync will not delete repo files, use `dots forget %s` if tracking should stop", note.Path, note.Path)
 	case kindConflictType:
 		if note.Detail != "" {
-			return fmt.Sprintf("diff: destination is not a regular file: %s (%s)", note.Path, note.Detail)
+			return fmt.Sprintf("diff: destination is not a regular file or symlink: %s (%s)", note.Path, note.Detail)
 		}
-		return fmt.Sprintf("diff: destination is not a regular file: %s", note.Path)
+		return fmt.Sprintf("diff: destination is not a regular file or symlink: %s", note.Path)
 	case kindDirectoryUnsupported:
-		return fmt.Sprintf("diff: untracked destination is not regular: %s", note.Path)
+		return fmt.Sprintf("diff: untracked destination is not a regular file or symlink: %s", note.Path)
 	case kindDirectoryRootConflict:
 		return fmt.Sprintf("diff: tracked directory is not a directory: %s", note.Path)
 	default:
@@ -255,33 +263,43 @@ func syncDiffNoteText(note syncPlanNote) string {
 	}
 }
 
-func readCanonicalDiffFile(trackedPath, filePath string) ([]byte, int64, error) {
+func readCanonicalDiffFile(trackedPath, filePath string) ([]byte, string, int64, error) {
 	file, err := readCanonicalHomeFile(trackedPath, filePath, true)
 	if err != nil {
-		return nil, 0, err
+		return nil, "", 0, err
 	}
-	return file.Content, file.Record.Mode, nil
+	if file.Record.isSymlink() {
+		return []byte(file.Record.LinkTarget), entryKindSymlink, 0, nil
+	}
+	return file.Content, entryKindFile, file.Record.Mode, nil
 }
 
-func readDiffFile(path string) ([]byte, error) {
+func readDiffSource(path string) ([]byte, string, error) {
 	cleaned := filepath.Clean(path)
 	info, err := os.Lstat(cleaned)
 	if err != nil {
-		return nil, fmt.Errorf("stat %s: %w", cleaned, err)
+		return nil, "", fmt.Errorf("stat %s: %w", cleaned, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(cleaned)
+		if err != nil {
+			return nil, "", fmt.Errorf("readlink %s: %w", cleaned, err)
+		}
+		return []byte(target), entryKindSymlink, nil
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("unsupported file type at %s", cleaned)
+		return nil, "", fmt.Errorf("unsupported file type at %s", cleaned)
 	}
 	file, err := os.Open(cleaned)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", cleaned, err)
+		return nil, "", fmt.Errorf("open %s: %w", cleaned, err)
 	}
 	defer func() { _ = file.Close() }()
 	content, err := io.ReadAll(file)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", cleaned, err)
+		return nil, "", fmt.Errorf("read %s: %w", cleaned, err)
 	}
-	return content, nil
+	return content, entryKindFile, nil
 }
 
 func renderDiffEntries(entries []diffEntry) (string, error) {
@@ -305,16 +323,16 @@ func renderDiffEntry(entry diffEntry) (string, error) {
 		oldLabel = "/dev/null"
 	}
 	newLabel := "b/" + entry.Path
-	oldMode, err := gitFileMode(entry.OldMode)
+	oldMode, err := gitEntryMode(entry.OldKind, entry.OldMode)
 	if err != nil && entry.OldExists {
 		return "", err
 	}
-	newMode, err := gitFileMode(entry.NewMode)
+	newMode, err := gitEntryMode(entry.NewKind, entry.NewMode)
 	if err != nil {
 		return "", err
 	}
 	contentChanged := !bytes.Equal(entry.OldContent, entry.NewContent)
-	modeChanged := entry.OldExists && entry.OldMode != entry.NewMode
+	modeChanged := entry.OldExists && oldMode != newMode
 	created := !entry.OldExists
 	if !contentChanged && !modeChanged && !created {
 		return "", nil
@@ -327,6 +345,8 @@ func renderDiffEntry(entry diffEntry) (string, error) {
 	} else if modeChanged {
 		fmt.Fprintf(&out, "old mode %s\n", oldMode)
 		fmt.Fprintf(&out, "new mode %s\n", newMode)
+	} else if entry.NewKind == entryKindSymlink {
+		fmt.Fprintf(&out, "index %s..%s 120000\n", hashBytes(entry.OldContent)[:7], hashBytes(entry.NewContent)[:7])
 	}
 	if !contentChanged {
 		return out.String(), nil
@@ -337,6 +357,13 @@ func renderDiffEntry(entry diffEntry) (string, error) {
 	}
 	out.WriteString(udiff.Unified(oldLabel, newLabel, string(entry.OldContent), string(entry.NewContent)))
 	return out.String(), nil
+}
+
+func gitEntryMode(kind string, mode int64) (string, error) {
+	if kind == entryKindSymlink {
+		return "120000", nil
+	}
+	return gitFileMode(mode)
 }
 
 func gitFileMode(mode int64) (string, error) {

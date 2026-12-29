@@ -238,7 +238,7 @@ func addRepoDriftToSyncPlan(rt *Runtime, report statusReport, force bool, plan *
 	for _, item := range report.Repo {
 		switch item.Kind {
 		case kindRepoModified, kindRepoUntracked:
-			if _, _, err := destinationCanonicalFingerprint(item.Path, destinationPath(rt, item.Path)); err != nil {
+			if _, err := destinationCanonicalRecord(item.Path, destinationPath(rt, item.Path)); err != nil {
 				plan.Notes = append(plan.Notes, syncPlanNote{Path: item.Path, Kind: item.Kind, Detail: err.Error(), Text: syncNoteText(item)})
 				continue
 			}
@@ -253,7 +253,7 @@ func addRepoDriftToSyncPlan(rt *Runtime, report statusReport, force bool, plan *
 				plan.Conflicts = append(plan.Conflicts, planItem)
 			}
 		case kindRepoMissing:
-			if _, _, err := destinationCanonicalFingerprint(item.Path, destinationPath(rt, item.Path)); err != nil {
+			if _, err := destinationCanonicalRecord(item.Path, destinationPath(rt, item.Path)); err != nil {
 				plan.Notes = append(plan.Notes, syncPlanNote{Path: item.Path, Kind: item.Kind, Detail: item.Detail, Text: syncNoteText(item)})
 				continue
 			}
@@ -330,6 +330,12 @@ func syncWritePreparedToRepo(rt *Runtime, item syncPreparedWrite, backups *backu
 			return FileRecord{}, err
 		}
 	}
+	if item.Record.isSymlink() {
+		if err := writeSymlinkInRoot(profileDir(rt), item.Path, item.Record.LinkTarget); err != nil {
+			return FileRecord{}, err
+		}
+		return item.Record, nil
+	}
 	if err := writeFileBytes(repoPath, item.Content, item.Record.Mode); err != nil {
 		return FileRecord{}, err
 	}
@@ -402,18 +408,18 @@ func syncNoteText(item statusItem) string {
 	case kindPendingCreate:
 		return fmt.Sprintf("%s is missing from $HOME; sync will not delete repo files, use `dots forget %s` if tracking should stop", item.Path, item.Path)
 	case kindRepoModified, kindRepoUntracked:
-		return fmt.Sprintf("%s has profile repo drift but $HOME has no regular file to sync", item.Path)
+		return fmt.Sprintf("%s has profile repo drift but $HOME has no regular file or symlink to sync", item.Path)
 	case kindRepoMissing:
-		return fmt.Sprintf("%s is missing from the profile repo and cannot be restored because $HOME has no regular file to sync", item.Path)
+		return fmt.Sprintf("%s is missing from the profile repo and cannot be restored because $HOME has no regular file or symlink to sync", item.Path)
 	case kindRepoUnsupported:
-		return fmt.Sprintf("profile repo path is not a regular file: %s", item.Path)
+		return fmt.Sprintf("profile repo path is not a regular file or symlink: %s", item.Path)
 	case kindConflictType:
 		if item.Detail != "" {
-			return fmt.Sprintf("destination is not a regular file: %s (%s)", item.Path, item.Detail)
+			return fmt.Sprintf("destination is not a regular file or symlink: %s (%s)", item.Path, item.Detail)
 		}
-		return fmt.Sprintf("destination is not a regular file: %s", item.Path)
+		return fmt.Sprintf("destination is not a regular file or symlink: %s", item.Path)
 	case kindDirectoryUnsupported:
-		return fmt.Sprintf("untracked destination is not regular: %s", item.Path)
+		return fmt.Sprintf("untracked destination is not a regular file or symlink: %s", item.Path)
 	case kindDirectoryRootConflict:
 		return fmt.Sprintf("tracked directory is not a directory: %s", item.Path)
 	default:

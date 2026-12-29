@@ -70,6 +70,24 @@ func readCanonicalHomeFile(trackedPath, filePath string, enforceClean bool) (can
 	if err != nil {
 		return canonicalHomeFile{}, fmt.Errorf("stat %s: %w", filePath, err)
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(filePath)
+		if err != nil {
+			return canonicalHomeFile{}, fmt.Errorf("readlink %s: %w", filePath, err)
+		}
+		if enforceClean {
+			findings, err := scanSecrets(trackedPath, []byte(target))
+			if err != nil {
+				return canonicalHomeFile{}, err
+			}
+			if len(findings) > 0 {
+				return canonicalHomeFile{}, secretScanError{Findings: findings}
+			}
+		}
+		return canonicalHomeFile{
+			Record: symlinkRecord(trackedPath, target),
+		}, nil
+	}
 	if !info.Mode().IsRegular() {
 		return canonicalHomeFile{}, fmt.Errorf("unsupported file type at %s", filePath)
 	}
@@ -92,6 +110,7 @@ func readCanonicalHomeFile(trackedPath, filePath string, enforceClean bool) (can
 		Content: canonical,
 		Record: FileRecord{
 			Path:   trackedPath,
+			Kind:   entryKindFile,
 			SHA256: hashBytes(canonical),
 			Mode:   int64(info.Mode().Perm()),
 			Size:   int64(len(canonical)),
@@ -99,12 +118,12 @@ func readCanonicalHomeFile(trackedPath, filePath string, enforceClean bool) (can
 	}, nil
 }
 
-func destinationCanonicalFingerprint(trackedPath, filePath string) (sha string, mode int64, err error) {
+func destinationCanonicalRecord(trackedPath, filePath string) (FileRecord, error) {
 	file, err := readCanonicalHomeFile(trackedPath, filePath, false)
 	if err != nil {
-		return "", 0, err
+		return FileRecord{}, err
 	}
-	return file.Record.SHA256, file.Record.Mode, nil
+	return file.Record, nil
 }
 
 func canonicalizeHomeContent(trackedPath string, content []byte, enforceClean bool) ([]byte, error) {

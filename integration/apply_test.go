@@ -32,7 +32,7 @@ func TestApplyPreflightReportsDestinationTypeConflict(t *testing.T) {
 
 	result := env.run("apply")
 	assertExitCode(t, result, 1)
-	assertContains(t, result.stdout, "destination is not a regular file: .config/types/b")
+	assertContains(t, result.stdout, "destination is not a regular file or symlink: .config/types/b")
 	assertContains(t, result.stdout, "Apply aborted: destination conflicts found.")
 	assertFileContent(t, fileA, "a old\n")
 }

@@ -234,8 +234,8 @@ func (a *App) newAddCommand() *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "add [PATH]",
-		Short: "Copy a file or directory into the active profile",
-		Long:  "Copy a file or directory from the home directory into the active profile and update the profile tracking database and applied-state database for added files. Directory adds also record the directory as a tracked root so future new files under it appear in status. Tracked directory roots may be nested. PATH defaults to the current directory. Paths inside any configured dots repo are refused. Home-to-repo content is scanned with pinned Betterleaks rules; supported npm auth token findings and npmrc auth lines are scrubbed before writing, and remaining findings abort before changes. --dry-run lists the files and directory roots that would be added without copying files or updating the database.",
+		Short: "Track a file, symlink, or directory in the active profile",
+		Long:  "Copy a regular file, track a symlink entry, or walk a directory from the home directory into the active profile and update the profile tracking database and applied-state database for added entries. Symlinks are stored as symlinks preserving their exact raw target string and are never dereferenced or walked as directories. Directory adds also record the directory as a tracked root so future new files and symlinks under it appear in status. Tracked directory roots may be nested. PATH defaults to the current directory. Paths inside any configured dots repo are refused. Home-to-repo regular file contents and symlink target strings are scanned with pinned Betterleaks rules; supported npm auth token findings and npmrc auth lines in regular files are scrubbed before writing, and remaining findings abort before changes. --dry-run lists the entries and directory roots that would be added without copying files or updating the database.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, err := targetOrCurrent(args)
@@ -295,8 +295,8 @@ func (a *App) newApplyCommand() *cobra.Command {
 	var opts applyOptions
 	cmd := &cobra.Command{
 		Use:   "apply [PATH...]",
-		Short: "Preview or apply tracked files to the home directory",
-		Long:  "Preview tracked files from the active profile or apply needed changes to the home directory. With PATH arguments, apply is limited to matching tracked files or tracked-root subtrees. Scoped apply accepts selected profile repo drift as the current tracked repo state before applying it. Apply always performs a preflight check before changing files; destinations whose scrubbed canonical content already matches the profile are left untouched and only recorded in applied state, preserving local-only credentials. --force backs up conflicting destinations before overwriting them.",
+		Short: "Preview or apply tracked files and symlinks to the home directory",
+		Long:  "Preview tracked files and symlinks from the active profile or apply needed changes to the home directory. Regular files are copied; tracked symlinks are installed as symlinks with their exact recorded target. With PATH arguments, apply is limited to matching tracked entries or tracked-root subtrees. Scoped apply accepts selected profile repo drift as the current tracked repo state before applying it. Apply always performs a preflight check before changing files; destinations whose scrubbed canonical content or symlink target already matches the profile are left untouched and only recorded in applied state, preserving local-only credentials. --force backs up conflicting destinations before overwriting them.",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rt, err := a.resolveRuntime()
@@ -316,8 +316,8 @@ func (a *App) newSyncCommand() *cobra.Command {
 	var opts syncOptions
 	cmd := &cobra.Command{
 		Use:   "sync [PATH...]",
-		Short: "Copy changed home files back into the active profile",
-		Long:  "Reconcile the home-to-repo direction for the active profile. With PATH arguments, sync is limited to matching tracked files, tracked-root subtrees, or new destination files under tracked roots. Scoped sync can resolve selected profile repo drift by backing up conflicting repo files with --force and taking the destination side. Sync copies destination changes and new files under tracked roots into the profile, refreshes applied-state rows for matching files, and refuses destination conflicts unless --force backs up conflicting repo files and takes the destination side. Home-to-repo content is scanned with pinned Betterleaks rules; supported npm auth token findings and npmrc auth lines are scrubbed before writing, and remaining findings abort before changes.",
+		Short: "Sync changed home files and symlinks back into the active profile",
+		Long:  "Reconcile the home-to-repo direction for the active profile. With PATH arguments, sync is limited to matching tracked entries, tracked-root subtrees, or new destination files and symlinks under tracked roots. Scoped sync can resolve selected profile repo drift by backing up conflicting repo entries with --force and taking the destination side. Sync copies changed regular files, records changed or new symlinks under tracked roots into the profile, refreshes applied-state rows for matching entries, and refuses destination conflicts unless --force backs up conflicting repo entries and takes the destination side. Home-to-repo regular file contents and symlink target strings are scanned with pinned Betterleaks rules; supported npm auth token findings and npmrc auth lines in regular files are scrubbed before writing, and remaining findings abort before changes.",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rt, err := a.resolveRuntime()

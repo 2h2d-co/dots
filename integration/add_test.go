@@ -190,30 +190,19 @@ func TestAddRejectsConfiguredRepoPaths(t *testing.T) {
 	assertFileMissing(t, filepath.Join(env.repo, "personal", "dotfiles"))
 }
 
-func TestAddRejectsSymlinksAndUnsupportedFileTypes(t *testing.T) {
+func TestAddRejectsUnsupportedFileTypes(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
-		t.Skip("symlink and FIFO behavior is only covered on Unix-like targets")
+		t.Skip("FIFO behavior is only covered on Unix-like targets")
 	}
 	env := newTestEnv(t)
 	env.requireRun("init", env.repo, "--profile", "personal")
-
-	realPath := filepath.Join(env.home, ".realrc")
-	linkPath := filepath.Join(env.home, ".linkrc")
-	writeFile(t, realPath, "real\n", 0o644)
-	if err := os.Symlink(realPath, linkPath); err != nil {
-		t.Fatalf("create symlink: %v", err)
-	}
-	result := env.run("add", linkPath)
-	assertExitCode(t, result, 1)
-	assertContains(t, result.stderr, "refusing to track symlink")
-	assertFileMissing(t, filepath.Join(env.repo, "personal", ".linkrc"))
 
 	fifoPath := filepath.Join(env.home, ".fiforc")
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
 		t.Fatalf("create FIFO: %v", err)
 	}
-	result = env.run("add", fifoPath)
+	result := env.run("add", fifoPath)
 	assertExitCode(t, result, 1)
 	assertContains(t, result.stderr, "unsupported file type")
 	assertFileMissing(t, filepath.Join(env.repo, "personal", ".fiforc"))

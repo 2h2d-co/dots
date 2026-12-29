@@ -15,7 +15,7 @@ type statusKind string
 const (
 	kindRepoMissing           statusKind = "profile file missing"
 	kindRepoModified          statusKind = "profile file changed"
-	kindRepoUnsupported       statusKind = "profile file is not regular"
+	kindRepoUnsupported       statusKind = "profile path is not a regular file or symlink"
 	kindRepoUntracked         statusKind = "untracked profile file"
 	kindPendingCreate         statusKind = "will create"
 	kindPendingUpdate         statusKind = "will update"
@@ -24,9 +24,9 @@ const (
 	kindHomeChanged           statusKind = "changed in home since last apply"
 	kindConflictDiverged      statusKind = "destination and profile diverged since last apply"
 	kindConflictManaged       statusKind = "unmanaged destination differs"
-	kindConflictType          statusKind = "destination is not a regular file"
+	kindConflictType          statusKind = "destination is not a regular file or symlink"
 	kindDirectoryUntracked    statusKind = "untracked destination file"
-	kindDirectoryUnsupported  statusKind = "untracked destination is not regular"
+	kindDirectoryUnsupported  statusKind = "untracked destination is not a regular file or symlink"
 	kindDirectoryRootConflict statusKind = "tracked directory is not a directory"
 	kindStaleState            statusKind = "stale apply state"
 )
@@ -112,7 +112,7 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 			classifyRepoRecordError(&report, record.Path, err)
 			continue
 		}
-		if current.SHA256 != record.SHA256 || !repoModeMatches(current.Mode, record.Mode) || current.Size != record.Size {
+		if !repoRecordMatches(current, record) {
 			report.Repo = append(report.Repo, statusItem{Kind: kindRepoModified, Path: record.Path})
 		}
 	}
@@ -158,7 +158,7 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
+		if !isSupportedEntryMode(info.Mode()) {
 			report.Repo = append(report.Repo, statusItem{Kind: kindRepoUnsupported, Path: trackedPath})
 			return nil
 		}
@@ -177,7 +177,7 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 	for _, record := range inputs.Records {
 		stateRecord, hasState := stateRecordsByPath[record.Path]
 		dest := destinationPath(rt, record.Path)
-		destSHA, destMode, err := destinationCanonicalFingerprint(record.Path, dest)
+		destRecord, err := destinationCanonicalRecord(record.Path, dest)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				report.Pending = append(report.Pending, statusItem{Kind: kindPendingCreate, Path: record.Path})
@@ -190,7 +190,7 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 			continue
 		}
 
-		destMatchesRepo := destSHA == record.SHA256 && destMode == record.Mode
+		destMatchesRepo := entryMatchesRecord(destRecord, record)
 		if !hasState {
 			if destMatchesRepo {
 				report.Pending = append(report.Pending, statusItem{Kind: kindPendingAdopt, Path: record.Path})
@@ -200,8 +200,8 @@ func analyzeStatusFromInputs(rt *Runtime, inputs statusInputs) (statusReport, []
 			continue
 		}
 
-		destMatchesState := destSHA == stateRecord.SHA256 && destMode == stateRecord.Mode
-		stateMatchesRepo := stateRecord.RepoSHA == record.SHA256 && stateRecord.Mode == record.Mode
+		destMatchesState := entryMatchesState(destRecord, stateRecord)
+		stateMatchesRepo := stateMatchesRecord(stateRecord, record)
 		switch {
 		case destMatchesRepo && stateMatchesRepo:
 			continue
@@ -289,7 +289,7 @@ func scanTrackedDirs(rt *Runtime, trackedDirs []TrackedDirRecord, repoRecords ma
 			if err != nil {
 				return err
 			}
-			if !info.Mode().IsRegular() {
+			if !isSupportedEntryMode(info.Mode()) {
 				item.Kind = kindDirectoryUnsupported
 			}
 			key := string(item.Kind) + "\x00" + item.Path
@@ -326,6 +326,50 @@ func classifyRepoRecordError(report *statusReport, trackedPath string, err error
 // Exact permission bits in the profile database remain authoritative for home destinations.
 func repoModeMatches(currentMode, recordMode int64) bool {
 	return (currentMode&0o111 != 0) == (recordMode&0o111 != 0)
+}
+
+func repoRecordMatches(current, record FileRecord) bool {
+	if current.normalizedKind() != record.normalizedKind() {
+		return false
+	}
+	if record.isSymlink() {
+		return current.LinkTarget == record.LinkTarget &&
+			current.SHA256 == record.SHA256 &&
+			current.Size == record.Size
+	}
+	return current.SHA256 == record.SHA256 &&
+		repoModeMatches(current.Mode, record.Mode) &&
+		current.Size == record.Size
+}
+
+func entryMatchesRecord(entry, record FileRecord) bool {
+	if entry.normalizedKind() != record.normalizedKind() {
+		return false
+	}
+	if record.isSymlink() {
+		return entry.LinkTarget == record.LinkTarget && entry.SHA256 == record.SHA256
+	}
+	return entry.SHA256 == record.SHA256 && entry.Mode == record.Mode
+}
+
+func entryMatchesState(entry FileRecord, state StateRecord) bool {
+	if entry.normalizedKind() != state.normalizedKind() {
+		return false
+	}
+	if state.isSymlink() {
+		return entry.LinkTarget == state.LinkTarget && entry.SHA256 == state.SHA256
+	}
+	return entry.SHA256 == state.SHA256 && entry.Mode == state.Mode
+}
+
+func stateMatchesRecord(state StateRecord, record FileRecord) bool {
+	if state.normalizedKind() != record.normalizedKind() {
+		return false
+	}
+	if record.isSymlink() {
+		return state.LinkTarget == record.LinkTarget && state.RepoSHA == record.SHA256
+	}
+	return state.RepoSHA == record.SHA256 && state.Mode == record.Mode
 }
 
 func (r *statusReport) sort() {

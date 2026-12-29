@@ -19,17 +19,33 @@ import (
 const (
 	sqliteDriver          = "sqlite"
 	schemaMigrationsTable = "dots_schema_migrations"
+
+	entryKindFile    = "file"
+	entryKindSymlink = "symlink"
 )
 
 //go:embed migrations/repo/*.sql migrations/state/*.sql
 var migrationFiles embed.FS
 
-// FileRecord describes one tracked regular file.
+// FileRecord describes one tracked regular file or symlink.
 type FileRecord struct {
-	Path   string
-	SHA256 string
-	Mode   int64
-	Size   int64
+	Path       string
+	Kind       string
+	LinkTarget string
+	SHA256     string
+	Mode       int64
+	Size       int64
+}
+
+func (r FileRecord) normalizedKind() string {
+	if r.Kind == entryKindSymlink {
+		return entryKindSymlink
+	}
+	return entryKindFile
+}
+
+func (r FileRecord) isSymlink() bool {
+	return r.normalizedKind() == entryKindSymlink
 }
 
 // TrackedDirRecord describes one tracked directory root.
@@ -37,13 +53,26 @@ type TrackedDirRecord struct {
 	Path string
 }
 
-// StateRecord describes one applied regular file.
+// StateRecord describes one applied regular file or symlink.
 type StateRecord struct {
-	Path    string
-	SHA256  string
-	RepoSHA string
-	Mode    int64
-	Size    int64
+	Path       string
+	Kind       string
+	LinkTarget string
+	SHA256     string
+	RepoSHA    string
+	Mode       int64
+	Size       int64
+}
+
+func (r StateRecord) normalizedKind() string {
+	if r.Kind == entryKindSymlink {
+		return entryKindSymlink
+	}
+	return entryKindFile
+}
+
+func (r StateRecord) isSymlink() bool {
+	return r.normalizedKind() == entryKindSymlink
 }
 
 func repoDBPath(repo, profile string) string {
@@ -164,7 +193,7 @@ func ensureProfileMetadata(db *sql.DB, profile string) error {
 }
 
 func listRepoRecords(db *sql.DB) ([]FileRecord, error) {
-	rows, err := db.Query(`SELECT path, sha256, mode, size FROM files ORDER BY path`)
+	rows, err := db.Query(`SELECT path, kind, link_target, sha256, mode, size FROM files ORDER BY path`)
 	if err != nil {
 		return nil, fmt.Errorf("list tracked files: %w", err)
 	}
@@ -173,9 +202,10 @@ func listRepoRecords(db *sql.DB) ([]FileRecord, error) {
 	var records []FileRecord
 	for rows.Next() {
 		var record FileRecord
-		if err := rows.Scan(&record.Path, &record.SHA256, &record.Mode, &record.Size); err != nil {
+		if err := rows.Scan(&record.Path, &record.Kind, &record.LinkTarget, &record.SHA256, &record.Mode, &record.Size); err != nil {
 			return nil, fmt.Errorf("scan tracked file: %w", err)
 		}
+		record.Kind = record.normalizedKind()
 		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {
@@ -206,7 +236,7 @@ func listTrackedDirs(db *sql.DB) ([]TrackedDirRecord, error) {
 }
 
 func listStateRecords(db *sql.DB) ([]StateRecord, error) {
-	rows, err := db.Query(`SELECT path, sha256, repo_sha256, mode, size FROM files ORDER BY path`)
+	rows, err := db.Query(`SELECT path, kind, link_target, sha256, repo_sha256, mode, size FROM files ORDER BY path`)
 	if err != nil {
 		return nil, fmt.Errorf("list applied files: %w", err)
 	}
@@ -215,9 +245,10 @@ func listStateRecords(db *sql.DB) ([]StateRecord, error) {
 	var records []StateRecord
 	for rows.Next() {
 		var record StateRecord
-		if err := rows.Scan(&record.Path, &record.SHA256, &record.RepoSHA, &record.Mode, &record.Size); err != nil {
+		if err := rows.Scan(&record.Path, &record.Kind, &record.LinkTarget, &record.SHA256, &record.RepoSHA, &record.Mode, &record.Size); err != nil {
 			return nil, fmt.Errorf("scan applied file: %w", err)
 		}
+		record.Kind = record.normalizedKind()
 		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {
@@ -236,9 +267,11 @@ func upsertRepoRecords(db *sql.DB, records []FileRecord) error {
 	}
 	defer rollbackUnlessCommitted(tx)
 
-	statement, err := tx.Prepare(`INSERT INTO files (path, sha256, mode, size, updated_at)
-		VALUES (?, ?, ?, ?, ?)
+	statement, err := tx.Prepare(`INSERT INTO files (path, kind, link_target, sha256, mode, size, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
+			kind = excluded.kind,
+			link_target = excluded.link_target,
 			sha256 = excluded.sha256,
 			mode = excluded.mode,
 			size = excluded.size,
@@ -250,7 +283,7 @@ func upsertRepoRecords(db *sql.DB, records []FileRecord) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
-		if _, err := statement.Exec(record.Path, record.SHA256, record.Mode, record.Size, now); err != nil {
+		if _, err := statement.Exec(record.Path, record.normalizedKind(), record.LinkTarget, record.SHA256, record.Mode, record.Size, now); err != nil {
 			return fmt.Errorf("update tracked file %s: %w", record.Path, err)
 		}
 	}
@@ -301,7 +334,7 @@ func replaceRepoRecords(db *sql.DB, records []FileRecord) error {
 	if _, err := tx.Exec(`DELETE FROM files`); err != nil {
 		return fmt.Errorf("clear tracked files: %w", err)
 	}
-	statement, err := tx.Prepare(`INSERT INTO files (path, sha256, mode, size, updated_at) VALUES (?, ?, ?, ?, ?)`)
+	statement, err := tx.Prepare(`INSERT INTO files (path, kind, link_target, sha256, mode, size, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("prepare repo replacement: %w", err)
 	}
@@ -309,7 +342,7 @@ func replaceRepoRecords(db *sql.DB, records []FileRecord) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
-		if _, err := statement.Exec(record.Path, record.SHA256, record.Mode, record.Size, now); err != nil {
+		if _, err := statement.Exec(record.Path, record.normalizedKind(), record.LinkTarget, record.SHA256, record.Mode, record.Size, now); err != nil {
 			return fmt.Errorf("insert tracked file %s: %w", record.Path, err)
 		}
 	}
@@ -329,9 +362,11 @@ func upsertStateRecords(db *sql.DB, records []FileRecord) error {
 	}
 	defer rollbackUnlessCommitted(tx)
 
-	statement, err := tx.Prepare(`INSERT INTO files (path, sha256, repo_sha256, mode, size, applied_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+	statement, err := tx.Prepare(`INSERT INTO files (path, kind, link_target, sha256, repo_sha256, mode, size, applied_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
+			kind = excluded.kind,
+			link_target = excluded.link_target,
 			sha256 = excluded.sha256,
 			repo_sha256 = excluded.repo_sha256,
 			mode = excluded.mode,
@@ -344,7 +379,7 @@ func upsertStateRecords(db *sql.DB, records []FileRecord) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
-		if _, err := statement.Exec(record.Path, record.SHA256, record.SHA256, record.Mode, record.Size, now); err != nil {
+		if _, err := statement.Exec(record.Path, record.normalizedKind(), record.LinkTarget, record.SHA256, record.SHA256, record.Mode, record.Size, now); err != nil {
 			return fmt.Errorf("update applied file %s: %w", record.Path, err)
 		}
 	}
@@ -364,7 +399,7 @@ func replaceStateRecords(db *sql.DB, records []FileRecord) error {
 	if _, err := tx.Exec(`DELETE FROM files`); err != nil {
 		return fmt.Errorf("clear applied files: %w", err)
 	}
-	statement, err := tx.Prepare(`INSERT INTO files (path, sha256, repo_sha256, mode, size, applied_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	statement, err := tx.Prepare(`INSERT INTO files (path, kind, link_target, sha256, repo_sha256, mode, size, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("prepare state replacement: %w", err)
 	}
@@ -372,7 +407,7 @@ func replaceStateRecords(db *sql.DB, records []FileRecord) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
-		if _, err := statement.Exec(record.Path, record.SHA256, record.SHA256, record.Mode, record.Size, now); err != nil {
+		if _, err := statement.Exec(record.Path, record.normalizedKind(), record.LinkTarget, record.SHA256, record.SHA256, record.Mode, record.Size, now); err != nil {
 			return fmt.Errorf("insert applied file %s: %w", record.Path, err)
 		}
 	}

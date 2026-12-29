@@ -44,10 +44,7 @@ func collectAddPlan(rt *Runtime, target string) (addPlan, error) {
 	if err != nil {
 		return addPlan{}, fmt.Errorf("stat target %s: %w", absTarget, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return addPlan{}, fmt.Errorf("refusing to track symlink: %s", absTarget)
-	}
-	if !info.Mode().IsRegular() && !info.IsDir() {
+	if !isSupportedEntryMode(info.Mode()) && !info.IsDir() {
 		return addPlan{}, fmt.Errorf("unsupported file type: %s", absTarget)
 	}
 
@@ -96,13 +93,10 @@ func collectAddPlan(rt *Runtime, target string) (addPlan, error) {
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to track symlink: %s", path)
-		}
 		if entry.IsDir() {
 			return nil
 		}
-		if !info.Mode().IsRegular() {
+		if !isSupportedEntryMode(info.Mode()) {
 			return fmt.Errorf("unsupported file type: %s", path)
 		}
 		trackedPath, err := homeRelativePath(rt.Home, path)
@@ -162,8 +156,15 @@ func executeAddPlan(rt *Runtime, plan []addPlanItem) ([]FileRecord, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := writeFileBytes(repoFilePath(rt, item.Record.Path), file.Content, file.Record.Mode); err != nil {
-			return nil, err
+		if file.Record.isSymlink() {
+			if err := writeSymlinkInRoot(profileDir(rt), item.Record.Path, file.Record.LinkTarget); err != nil {
+				return nil, err
+			}
+		} else {
+			dst := repoFilePath(rt, item.Record.Path)
+			if err := writeFileBytes(dst, file.Content, file.Record.Mode); err != nil {
+				return nil, err
+			}
 		}
 		records = append(records, file.Record)
 	}
@@ -191,6 +192,12 @@ func writeAddPlan(out io.Writer, rt *Runtime, plan addPlan) error {
 		}
 	}
 	for _, item := range plan.Items {
+		if item.Record.isSymlink() {
+			if _, err := fmt.Fprintf(out, "  %s -> %s\n", item.Record.Path, item.Record.LinkTarget); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := fmt.Fprintf(out, "  %s\n", item.Record.Path); err != nil {
 			return err
 		}

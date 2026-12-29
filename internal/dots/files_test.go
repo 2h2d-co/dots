@@ -150,8 +150,114 @@ func TestHashFileAndFileRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fileRecord() error = %v", err)
 	}
-	if record.Path != ".config/tool" || record.SHA256 != wantHash || record.Mode != 0o755 || record.Size != int64(len("content\n")) {
-		t.Fatalf("fileRecord() = %+v, want path .config/tool hash %s mode 755 size %d", record, wantHash, len("content\n"))
+	if record.Path != ".config/tool" || record.Kind != entryKindFile || record.SHA256 != wantHash || record.Mode != 0o755 || record.Size != int64(len("content\n")) {
+		t.Fatalf("fileRecord() = %+v, want path .config/tool kind file hash %s mode 755 size %d", record, wantHash, len("content\n"))
+	}
+}
+
+func TestHomeRelativePathDoesNotDereferenceLeafSymlinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	outside := filepath.Join(root, "outside")
+	writeUnitFile(t, filepath.Join(home, ".agents", "AGENTS.md"), "agents\n", 0o644)
+	writeUnitFile(t, filepath.Join(outside, "target.txt"), "outside\n", 0o644)
+
+	inHomeLink := filepath.Join(home, ".pi", "agent", "AGENTS.md")
+	createUnitSymlink(t, filepath.Join(home, ".agents", "AGENTS.md"), inHomeLink)
+	got, err := homeRelativePath(home, inHomeLink)
+	if err != nil {
+		t.Fatalf("homeRelativePath(in-home symlink) error = %v", err)
+	}
+	if got != ".pi/agent/AGENTS.md" {
+		t.Fatalf("homeRelativePath(in-home symlink) = %q, want .pi/agent/AGENTS.md", got)
+	}
+
+	outsideTargetLink := filepath.Join(home, ".pi", "agent", "outside-link")
+	createUnitSymlink(t, filepath.Join(outside, "target.txt"), outsideTargetLink)
+	got, err = homeRelativePath(home, outsideTargetLink)
+	if err != nil {
+		t.Fatalf("homeRelativePath(symlink targeting outside home) error = %v", err)
+	}
+	if got != ".pi/agent/outside-link" {
+		t.Fatalf("homeRelativePath(symlink targeting outside home) = %q, want .pi/agent/outside-link", got)
+	}
+
+	danglingLink := filepath.Join(home, ".pi", "agent", "dangling")
+	createUnitSymlink(t, "../../missing/file", danglingLink)
+	got, err = homeRelativePath(home, danglingLink)
+	if err != nil {
+		t.Fatalf("homeRelativePath(dangling symlink) error = %v", err)
+	}
+	if got != ".pi/agent/dangling" {
+		t.Fatalf("homeRelativePath(dangling symlink) = %q, want .pi/agent/dangling", got)
+	}
+
+	// A symlink living outside $HOME that points into $HOME must still be rejected.
+	outsideLink := filepath.Join(outside, "into-home")
+	createUnitSymlink(t, filepath.Join(home, ".agents", "AGENTS.md"), outsideLink)
+	if _, err := homeRelativePath(home, outsideLink); err == nil || !strings.Contains(err.Error(), "outside home directory") {
+		t.Fatalf("homeRelativePath(outside symlink into home) error = %v, want outside-home refusal", err)
+	}
+}
+
+func TestFileRecordAndWriteSymlink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	root := t.TempDir()
+	linkPath := filepath.Join(root, ".pi", "agent", "AGENTS.md")
+	createUnitSymlink(t, "../../.agents/AGENTS.md", linkPath)
+
+	record, err := fileRecord(root, ".pi/agent/AGENTS.md")
+	if err != nil {
+		t.Fatalf("fileRecord(symlink) error = %v", err)
+	}
+	want := symlinkRecord(".pi/agent/AGENTS.md", "../../.agents/AGENTS.md")
+	if record != want {
+		t.Fatalf("fileRecord(symlink) = %+v, want %+v", record, want)
+	}
+
+	// writeSymlinkInRoot replaces an existing regular file atomically without following anything.
+	dst := filepath.Join(root, "out", "link")
+	writeUnitFile(t, dst, "regular\n", 0o644)
+	if err := writeSymlinkInRoot(root, "out/link", "../../.agents/AGENTS.md"); err != nil {
+		t.Fatalf("writeSymlinkInRoot(over regular) error = %v", err)
+	}
+	gotTarget, err := os.Readlink(dst)
+	if err != nil {
+		t.Fatalf("readlink %s: %v", dst, err)
+	}
+	if gotTarget != "../../.agents/AGENTS.md" {
+		t.Fatalf("readlink = %q, want ../../.agents/AGENTS.md", gotTarget)
+	}
+
+	// writeSymlinkInRoot replaces an existing symlink atomically.
+	if err := writeSymlinkInRoot(root, "out/link", "/absolute/target"); err != nil {
+		t.Fatalf("writeSymlinkInRoot(over symlink) error = %v", err)
+	}
+	gotTarget, err = os.Readlink(dst)
+	if err != nil {
+		t.Fatalf("readlink updated %s: %v", dst, err)
+	}
+	if gotTarget != "/absolute/target" {
+		t.Fatalf("readlink updated = %q, want /absolute/target", gotTarget)
+	}
+}
+
+func createUnitSymlink(t *testing.T, target, linkPath string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o750); err != nil {
+		t.Fatalf("create parent for symlink %s: %v", linkPath, err)
+	}
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Fatalf("create symlink %s -> %s: %v", linkPath, target, err)
 	}
 }
 

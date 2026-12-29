@@ -1,6 +1,7 @@
 package dots
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,11 +26,22 @@ func destinationPath(rt *Runtime, trackedPath string) string {
 }
 
 func homeRelativePath(home, target string) (string, error) {
-	absTarget, err := comparablePath(target)
+	absTargetRaw, err := filepath.Abs(target)
 	if err != nil {
 		return "", fmt.Errorf("resolve target path: %w", err)
 	}
-	absHome, err := comparablePath(home)
+	absHomeRaw, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("resolve home path: %w", err)
+	}
+	if absTargetRaw == absHomeRaw {
+		return "", errors.New("refusing to track the home directory itself")
+	}
+	absTarget, err := comparableEntryPath(absTargetRaw)
+	if err != nil {
+		return "", fmt.Errorf("resolve target path: %w", err)
+	}
+	absHome, err := comparablePath(absHomeRaw)
 	if err != nil {
 		return "", fmt.Errorf("resolve home path: %w", err)
 	}
@@ -45,6 +57,26 @@ func homeRelativePath(home, target string) (string, error) {
 		return "", fmt.Errorf("target %s is outside home directory %s", absTarget, absHome)
 	}
 	return cleanTrackedPath(rel)
+}
+
+func comparableEntryPath(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(absPath)
+	if err == nil && info.Mode()&os.ModeSymlink == 0 {
+		return comparablePath(absPath)
+	}
+	parent := filepath.Dir(absPath)
+	if parent == absPath {
+		return absPath, nil
+	}
+	resolvedParent, err := comparablePath(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolvedParent, filepath.Base(absPath)), nil
 }
 
 func comparablePath(path string) (string, error) {
@@ -75,11 +107,22 @@ func comparablePath(path string) (string, error) {
 }
 
 func pathInsideOrEqual(root, target string) (bool, error) {
-	comparableRoot, err := comparablePath(root)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return false, fmt.Errorf("resolve root path: %w", err)
 	}
-	comparableTarget, err := comparablePath(target)
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false, fmt.Errorf("resolve target path: %w", err)
+	}
+	if absRoot == absTarget {
+		return true, nil
+	}
+	comparableRoot, err := comparablePath(absRoot)
+	if err != nil {
+		return false, fmt.Errorf("resolve root path: %w", err)
+	}
+	comparableTarget, err := comparableEntryPath(absTarget)
 	if err != nil {
 		return false, fmt.Errorf("resolve target path: %w", err)
 	}
@@ -105,11 +148,36 @@ func trackedPathFromArg(rt *Runtime, raw string) (string, error) {
 	return cleanTrackedPath(raw)
 }
 
+func isSupportedEntryMode(mode fs.FileMode) bool {
+	return mode.IsRegular() || mode&os.ModeSymlink != 0
+}
+
+func symlinkRecord(trackedPath, target string) FileRecord {
+	return FileRecord{
+		Path:       trackedPath,
+		Kind:       entryKindSymlink,
+		LinkTarget: target,
+		SHA256:     hashBytes([]byte(target)),
+		Mode:       0,
+		Size:       int64(len(target)),
+	}
+}
+
 func fileRecord(root, trackedPath string) (FileRecord, error) {
-	path := filepath.Join(root, filepath.FromSlash(trackedPath))
+	return readEntryRecord(filepath.Join(root, filepath.FromSlash(trackedPath)), trackedPath)
+}
+
+func readEntryRecord(path, trackedPath string) (FileRecord, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return FileRecord{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return FileRecord{}, fmt.Errorf("readlink %s: %w", path, err)
+		}
+		return symlinkRecord(trackedPath, target), nil
 	}
 	if !info.Mode().IsRegular() {
 		return FileRecord{}, fmt.Errorf("unsupported file type at %s", path)
@@ -120,25 +188,11 @@ func fileRecord(root, trackedPath string) (FileRecord, error) {
 	}
 	return FileRecord{
 		Path:   trackedPath,
+		Kind:   entryKindFile,
 		SHA256: hash,
 		Mode:   int64(info.Mode().Perm()),
 		Size:   info.Size(),
 	}, nil
-}
-
-func destinationFingerprint(path string) (sha string, mode int64, err error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("unsupported file type at %s", path)
-	}
-	hash, err := hashFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	return hash, int64(info.Mode().Perm()), nil
 }
 
 func hashFile(path string) (string, error) {
@@ -194,6 +248,90 @@ func copyFile(src, dst string, mode int64) error {
 	return nil
 }
 
+func uniqueTempLinkName(parent string) (string, error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate temporary symlink name: %w", err)
+	}
+	name := ".dots-link-" + hex.EncodeToString(raw[:])
+	if parent == "." || parent == "" {
+		return name, nil
+	}
+	return filepath.Join(parent, name), nil
+}
+
+func writeSymlinkInRoot(baseDir, trackedPath, target string) error {
+	rel := filepath.FromSlash(trackedPath)
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return fmt.Errorf("open root %s: %w", baseDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	parent := filepath.Dir(rel)
+	if parent != "." {
+		if err := root.MkdirAll(parent, 0o750); err != nil {
+			return fmt.Errorf("create destination directory for %s: %w", trackedPath, err)
+		}
+	}
+
+	var tmpRel string
+	for range 16 {
+		candidate, err := uniqueTempLinkName(parent)
+		if err != nil {
+			return err
+		}
+		err = root.Symlink(target, candidate)
+		if err == nil {
+			tmpRel = candidate
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create symlink %s -> %s: %w", trackedPath, target, err)
+		}
+	}
+	if tmpRel == "" {
+		return fmt.Errorf("create temporary symlink for %s: exhausted unique names", trackedPath)
+	}
+	defer func() { _ = root.Remove(tmpRel) }()
+
+	if err := root.Rename(tmpRel, rel); err != nil {
+		return fmt.Errorf("install symlink %s: %w", trackedPath, err)
+	}
+	return nil
+}
+
+func copySymlinkBetweenRoots(srcRootDir, dstRootDir, trackedPath string) error {
+	rel := filepath.FromSlash(trackedPath)
+	srcRoot, err := os.OpenRoot(srcRootDir)
+	if err != nil {
+		return fmt.Errorf("open source root %s: %w", srcRootDir, err)
+	}
+	defer func() { _ = srcRoot.Close() }()
+
+	info, err := srcRoot.Lstat(rel)
+	if err != nil {
+		return fmt.Errorf("stat source symlink %s: %w", trackedPath, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("source is not a symlink: %s", trackedPath)
+	}
+	target, err := srcRoot.Readlink(rel)
+	if err != nil {
+		return fmt.Errorf("readlink source %s: %w", trackedPath, err)
+	}
+	return writeSymlinkInRoot(dstRootDir, trackedPath, target)
+}
+
+func installRepoEntry(rt *Runtime, record FileRecord) error {
+	if record.isSymlink() {
+		return copySymlinkBetweenRoots(profileDir(rt), rt.Home, record.Path)
+	}
+	src := repoFilePath(rt, record.Path)
+	dst := destinationPath(rt, record.Path)
+	return copyFile(src, dst, record.Mode)
+}
+
 func fileModeFromRecord(mode int64) (fs.FileMode, error) {
 	if mode < 0 || mode > 0o777 {
 		return 0, fmt.Errorf("invalid file mode %o", mode)
@@ -229,7 +367,7 @@ func collectProfileRecords(rt *Runtime) ([]FileRecord, error) {
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
+		if !isSupportedEntryMode(info.Mode()) {
 			return fmt.Errorf("unsupported file type in profile: %s", trackedPath)
 		}
 		record, err := fileRecord(root, trackedPath)

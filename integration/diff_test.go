@@ -193,7 +193,7 @@ func TestDiffDestinationTypeConflictWritesOnlyStderr(t *testing.T) {
 	if result.stdout != "" {
 		t.Fatalf("type-conflict diff stdout = %q, want empty", result.stdout)
 	}
-	assertContains(t, result.stderr, "destination is not a regular file: .config/type/file")
+	assertContains(t, result.stderr, "destination is not a regular file or symlink: .config/type/file")
 }
 
 func TestDiffSyncHonorsDotsIgnoreAndOrdersPatches(t *testing.T) {

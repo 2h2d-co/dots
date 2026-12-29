@@ -195,8 +195,72 @@ func assertFileExists(t *testing.T, path string) {
 
 func assertFileMissing(t *testing.T, path string) {
 	t.Helper()
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected %s to be missing, stat err = %v", path, err)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s to be missing, lstat err = %v", path, err)
+	}
+}
+
+func createSymlink(t *testing.T, target, linkPath string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o750); err != nil {
+		t.Fatalf("create parent for symlink %s: %v", linkPath, err)
+	}
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Fatalf("create symlink %s -> %s: %v", linkPath, target, err)
+	}
+}
+
+func assertSymlinkTarget(t *testing.T, linkPath, wantTarget string) {
+	t.Helper()
+	info, err := os.Lstat(linkPath)
+	if err != nil {
+		t.Fatalf("lstat symlink %s: %v", linkPath, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s is not a symlink (mode=%s)", linkPath, info.Mode())
+	}
+	got, err := os.Readlink(linkPath)
+	if err != nil {
+		t.Fatalf("readlink %s: %v", linkPath, err)
+	}
+	if got != wantTarget {
+		t.Fatalf("symlink %s target = %q, want %q", linkPath, got, wantTarget)
+	}
+}
+
+func assertBackupSymlinkOrigin(t *testing.T, backupRoot, origin, relPath, wantTarget string) {
+	t.Helper()
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(filepath.ToSlash(relPath)))
+	found := false
+	if err := filepath.WalkDir(backupRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || filepath.ToSlash(path) == filepath.ToSlash(backupRoot) {
+			return nil
+		}
+		slashPath := filepath.ToSlash(path)
+		if !strings.HasSuffix(slashPath, "/"+encoded+"/payload") {
+			return nil
+		}
+		if origin != "" && !strings.Contains(slashPath, "/"+origin+"/") {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return nil
+		}
+		got, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		found = found || got == wantTarget
+		return nil
+	}); err != nil {
+		t.Fatalf("walk symlink backups: %v", err)
+	}
+	if !found {
+		t.Fatalf("symlink backup %s under %s with origin %q and target %q not found", relPath, backupRoot, origin, wantTarget)
 	}
 }
 
@@ -261,20 +325,22 @@ func repoDBFilesDigest(t *testing.T, env testEnv) string {
 	t.Helper()
 	var digest strings.Builder
 	withSQLiteDatabase(t, filepath.Join(env.repo, "personal.db"), func(db *sql.DB) {
-		rows, err := db.Query(`SELECT path, sha256, mode, size FROM files ORDER BY path`)
+		rows, err := db.Query(`SELECT path, kind, link_target, sha256, mode, size FROM files ORDER BY path`)
 		if err != nil {
 			t.Fatalf("query repo records: %v", err)
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var path string
+			var kind string
+			var linkTarget string
 			var sha string
 			var mode int64
 			var size int64
-			if err := rows.Scan(&path, &sha, &mode, &size); err != nil {
+			if err := rows.Scan(&path, &kind, &linkTarget, &sha, &mode, &size); err != nil {
 				t.Fatalf("scan repo record: %v", err)
 			}
-			fmt.Fprintf(&digest, "%s\t%s\t%d\t%d\n", path, sha, mode, size)
+			fmt.Fprintf(&digest, "%s\t%s\t%s\t%s\t%d\t%d\n", path, kind, linkTarget, sha, mode, size)
 		}
 		if err := rows.Err(); err != nil {
 			t.Fatalf("iterate repo records: %v", err)
@@ -287,21 +353,23 @@ func stateDBFilesDigest(t *testing.T, env testEnv) string {
 	t.Helper()
 	var digest strings.Builder
 	withSQLiteDatabase(t, filepath.Join(env.state, "dots", "personal.db"), func(db *sql.DB) {
-		rows, err := db.Query(`SELECT path, sha256, repo_sha256, mode, size FROM files ORDER BY path`)
+		rows, err := db.Query(`SELECT path, kind, link_target, sha256, repo_sha256, mode, size FROM files ORDER BY path`)
 		if err != nil {
 			t.Fatalf("query state records: %v", err)
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var path string
+			var kind string
+			var linkTarget string
 			var sha string
 			var repoSHA string
 			var mode int64
 			var size int64
-			if err := rows.Scan(&path, &sha, &repoSHA, &mode, &size); err != nil {
+			if err := rows.Scan(&path, &kind, &linkTarget, &sha, &repoSHA, &mode, &size); err != nil {
 				t.Fatalf("scan state record: %v", err)
 			}
-			fmt.Fprintf(&digest, "%s\t%s\t%s\t%d\t%d\n", path, sha, repoSHA, mode, size)
+			fmt.Fprintf(&digest, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", path, kind, linkTarget, sha, repoSHA, mode, size)
 		}
 		if err := rows.Err(); err != nil {
 			t.Fatalf("iterate state records: %v", err)

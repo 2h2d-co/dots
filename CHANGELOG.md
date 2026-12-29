@@ -6,6 +6,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+### Added
+
+- Track symlinks living in `$HOME` as first-class symlink entries while continuing to copy regular
+  files. Tracked symlinks are stored as symlinks in the profile repository preserving their exact
+  raw target string, cataloged via new repo and state SQLite migrations (`kind` and `link_target`),
+  diffed with git mode `120000` (including target changes and regular-file/symlink transitions),
+  backed up safely on `--force`, and never dereferenced or walked as directories. Secret scanning
+  scans symlink target strings without reading symlink target files. Sockets, devices, and FIFOs
+  remain rejected.
+
 ## [0.0.14] - 2026-12-27
 
 ### Changed

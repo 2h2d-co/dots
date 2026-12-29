@@ -63,14 +63,13 @@ func applyProfile(rt *Runtime, opts applyOptions, out io.Writer) error {
 		if _, ok := writePaths[record.Path]; !ok {
 			continue
 		}
-		src := repoFilePath(rt, record.Path)
 		dst := destinationPath(rt, record.Path)
 		if opts.Force {
 			if err := backupExistingDestination(dst, backups, record.Path, record); err != nil {
 				return err
 			}
 		}
-		if err := copyFile(src, dst, record.Mode); err != nil {
+		if err := installRepoEntry(rt, record); err != nil {
 			return err
 		}
 		copied++
@@ -186,12 +185,12 @@ func backupExistingDestination(dst string, backups *backupSetWriter, trackedPath
 		}
 		return fmt.Errorf("stat destination %s: %w", dst, err)
 	}
-	if info.Mode().IsRegular() {
-		sha, mode, err := destinationFingerprint(dst)
+	if isSupportedEntryMode(info.Mode()) {
+		current, err := readEntryRecord(dst, trackedPath)
 		if err != nil {
 			return err
 		}
-		if sha == record.SHA256 && mode == record.Mode {
+		if entryMatchesRecord(current, record) {
 			return nil
 		}
 	}

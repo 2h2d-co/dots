@@ -26,7 +26,7 @@ func TestRepoDBCataloging(t *testing.T) {
 	if profile != "personal" {
 		t.Fatalf("profile metadata = %q, want personal", profile)
 	}
-	assertGooseVersion(t, db, 2)
+	assertGooseVersion(t, db, 3)
 
 	if err := upsertTrackedDirs(db, []TrackedDirRecord{{Path: "dir/app"}, {Path: "dir"}}); err != nil {
 		t.Fatalf("upsertTrackedDirs() error = %v", err)
@@ -38,8 +38,8 @@ func TestRepoDBCataloging(t *testing.T) {
 	assertTrackedDirs(t, dirs, []TrackedDirRecord{{Path: "dir"}, {Path: "dir/app"}})
 
 	initial := []FileRecord{
-		{Path: "b", SHA256: "sha-b", Mode: 0o644, Size: 2},
-		{Path: "a", SHA256: "sha-a", Mode: 0o755, Size: 1},
+		{Path: "b", Kind: entryKindFile, SHA256: "sha-b", Mode: 0o644, Size: 2},
+		{Path: "a", Kind: entryKindFile, SHA256: "sha-a", Mode: 0o755, Size: 1},
 	}
 	if err := upsertRepoRecords(db, initial); err != nil {
 		t.Fatalf("upsertRepoRecords(initial) error = %v", err)
@@ -50,11 +50,11 @@ func TestRepoDBCataloging(t *testing.T) {
 		t.Fatalf("listRepoRecords() error = %v", err)
 	}
 	assertFileRecords(t, records, []FileRecord{
-		{Path: "a", SHA256: "sha-a", Mode: 0o755, Size: 1},
-		{Path: "b", SHA256: "sha-b", Mode: 0o644, Size: 2},
+		{Path: "a", Kind: entryKindFile, SHA256: "sha-a", Mode: 0o755, Size: 1},
+		{Path: "b", Kind: entryKindFile, SHA256: "sha-b", Mode: 0o644, Size: 2},
 	})
 
-	if err := upsertRepoRecords(db, []FileRecord{{Path: "a", SHA256: "sha-a2", Mode: 0o600, Size: 3}}); err != nil {
+	if err := upsertRepoRecords(db, []FileRecord{{Path: "a", Kind: entryKindFile, SHA256: "sha-a2", Mode: 0o600, Size: 3}}); err != nil {
 		t.Fatalf("upsertRepoRecords(update) error = %v", err)
 	}
 	records, err = listRepoRecords(db)
@@ -62,18 +62,18 @@ func TestRepoDBCataloging(t *testing.T) {
 		t.Fatalf("listRepoRecords(updated) error = %v", err)
 	}
 	assertFileRecords(t, records, []FileRecord{
-		{Path: "a", SHA256: "sha-a2", Mode: 0o600, Size: 3},
-		{Path: "b", SHA256: "sha-b", Mode: 0o644, Size: 2},
+		{Path: "a", Kind: entryKindFile, SHA256: "sha-a2", Mode: 0o600, Size: 3},
+		{Path: "b", Kind: entryKindFile, SHA256: "sha-b", Mode: 0o644, Size: 2},
 	})
 
-	if err := replaceRepoRecords(db, []FileRecord{{Path: "c", SHA256: "sha-c", Mode: 0o700, Size: 4}}); err != nil {
+	if err := replaceRepoRecords(db, []FileRecord{{Path: "c", Kind: entryKindFile, SHA256: "sha-c", Mode: 0o700, Size: 4}}); err != nil {
 		t.Fatalf("replaceRepoRecords() error = %v", err)
 	}
 	records, err = listRepoRecords(db)
 	if err != nil {
 		t.Fatalf("listRepoRecords(replaced) error = %v", err)
 	}
-	assertFileRecords(t, records, []FileRecord{{Path: "c", SHA256: "sha-c", Mode: 0o700, Size: 4}})
+	assertFileRecords(t, records, []FileRecord{{Path: "c", Kind: entryKindFile, SHA256: "sha-c", Mode: 0o700, Size: 4}})
 	dirs, err = listTrackedDirs(db)
 	if err != nil {
 		t.Fatalf("listTrackedDirs(after replace records) error = %v", err)
@@ -96,12 +96,12 @@ func TestStateDBCatalogingAndForget(t *testing.T) {
 		t.Fatalf("openStateDB() error = %v", err)
 	}
 	defer func() { _ = stateDB.Close() }()
-	assertGooseVersion(t, stateDB, 1)
+	assertGooseVersion(t, stateDB, 2)
 
 	records := []FileRecord{
-		{Path: "dir/file", SHA256: "sha-file", Mode: 0o644, Size: 4},
-		{Path: "dir/child/file", SHA256: "sha-child", Mode: 0o600, Size: 5},
-		{Path: "keep", SHA256: "sha-keep", Mode: 0o755, Size: 6},
+		{Path: "dir/file", Kind: entryKindFile, SHA256: "sha-file", Mode: 0o644, Size: 4},
+		{Path: "dir/child/file", Kind: entryKindFile, SHA256: "sha-child", Mode: 0o600, Size: 5},
+		{Path: "keep", Kind: entryKindFile, SHA256: "sha-keep", Mode: 0o755, Size: 6},
 	}
 	if err := replaceRepoRecords(repoDB, records); err != nil {
 		t.Fatalf("replaceRepoRecords() error = %v", err)
@@ -118,9 +118,9 @@ func TestStateDBCatalogingAndForget(t *testing.T) {
 		t.Fatalf("listStateRecords() error = %v", err)
 	}
 	assertStateRecords(t, stateRecords, []StateRecord{
-		{Path: "dir/child/file", SHA256: "sha-child", RepoSHA: "sha-child", Mode: 0o600, Size: 5},
-		{Path: "dir/file", SHA256: "sha-file", RepoSHA: "sha-file", Mode: 0o644, Size: 4},
-		{Path: "keep", SHA256: "sha-keep", RepoSHA: "sha-keep", Mode: 0o755, Size: 6},
+		{Path: "dir/child/file", Kind: entryKindFile, SHA256: "sha-child", RepoSHA: "sha-child", Mode: 0o600, Size: 5},
+		{Path: "dir/file", Kind: entryKindFile, SHA256: "sha-file", RepoSHA: "sha-file", Mode: 0o644, Size: 4},
+		{Path: "keep", Kind: entryKindFile, SHA256: "sha-keep", RepoSHA: "sha-keep", Mode: 0o755, Size: 6},
 	})
 
 	if err := forgetRecords(repoDB, stateDB, []string{"dir"}); err != nil {
@@ -130,12 +130,12 @@ func TestStateDBCatalogingAndForget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listRepoRecords(after forget) error = %v", err)
 	}
-	assertFileRecords(t, repoRecords, []FileRecord{{Path: "keep", SHA256: "sha-keep", Mode: 0o755, Size: 6}})
+	assertFileRecords(t, repoRecords, []FileRecord{{Path: "keep", Kind: entryKindFile, SHA256: "sha-keep", Mode: 0o755, Size: 6}})
 	stateRecords, err = listStateRecords(stateDB)
 	if err != nil {
 		t.Fatalf("listStateRecords(after forget) error = %v", err)
 	}
-	assertStateRecords(t, stateRecords, []StateRecord{{Path: "keep", SHA256: "sha-keep", RepoSHA: "sha-keep", Mode: 0o755, Size: 6}})
+	assertStateRecords(t, stateRecords, []StateRecord{{Path: "keep", Kind: entryKindFile, SHA256: "sha-keep", RepoSHA: "sha-keep", Mode: 0o755, Size: 6}})
 	dirs, err := listTrackedDirs(repoDB)
 	if err != nil {
 		t.Fatalf("listTrackedDirs(after forget) error = %v", err)
@@ -154,13 +154,13 @@ func TestUpsertStateRecordsRefreshesSelectedPaths(t *testing.T) {
 	defer func() { _ = stateDB.Close() }()
 
 	initial := []FileRecord{
-		{Path: "a", SHA256: "sha-a", Mode: 0o644, Size: 1},
-		{Path: "b", SHA256: "sha-b", Mode: 0o755, Size: 2},
+		{Path: "a", Kind: entryKindFile, SHA256: "sha-a", Mode: 0o644, Size: 1},
+		{Path: "b", Kind: entryKindFile, SHA256: "sha-b", Mode: 0o755, Size: 2},
 	}
 	if err := replaceStateRecords(stateDB, initial); err != nil {
 		t.Fatalf("replaceStateRecords() error = %v", err)
 	}
-	if err := upsertStateRecords(stateDB, []FileRecord{{Path: "a", SHA256: "sha-a2", Mode: 0o600, Size: 3}}); err != nil {
+	if err := upsertStateRecords(stateDB, []FileRecord{{Path: "a", Kind: entryKindFile, SHA256: "sha-a2", Mode: 0o600, Size: 3}}); err != nil {
 		t.Fatalf("upsertStateRecords() error = %v", err)
 	}
 
@@ -169,8 +169,162 @@ func TestUpsertStateRecordsRefreshesSelectedPaths(t *testing.T) {
 		t.Fatalf("listStateRecords() error = %v", err)
 	}
 	assertStateRecords(t, stateRecords, []StateRecord{
-		{Path: "a", SHA256: "sha-a2", RepoSHA: "sha-a2", Mode: 0o600, Size: 3},
-		{Path: "b", SHA256: "sha-b", RepoSHA: "sha-b", Mode: 0o755, Size: 2},
+		{Path: "a", Kind: entryKindFile, SHA256: "sha-a2", RepoSHA: "sha-a2", Mode: 0o600, Size: 3},
+		{Path: "b", Kind: entryKindFile, SHA256: "sha-b", RepoSHA: "sha-b", Mode: 0o755, Size: 2},
+	})
+}
+
+func TestDBStoresSymlinkRecordsAndKindTransitions(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	state := t.TempDir()
+	repoDB, err := openRepoDB(repo, "personal")
+	if err != nil {
+		t.Fatalf("openRepoDB() error = %v", err)
+	}
+	defer func() { _ = repoDB.Close() }()
+	stateDB, err := openStateDB(state, "personal")
+	if err != nil {
+		t.Fatalf("openStateDB() error = %v", err)
+	}
+	defer func() { _ = stateDB.Close() }()
+
+	link := symlinkRecord(".pi/agent/AGENTS.md", "../../.agents/AGENTS.md")
+	file := testFileRecord(".zshrc", "shell\n")
+	if err := upsertRepoRecords(repoDB, []FileRecord{link, file}); err != nil {
+		t.Fatalf("upsertRepoRecords() error = %v", err)
+	}
+	if err := upsertStateRecords(stateDB, []FileRecord{link, file}); err != nil {
+		t.Fatalf("upsertStateRecords() error = %v", err)
+	}
+
+	gotRepo, err := listRepoRecords(repoDB)
+	if err != nil {
+		t.Fatalf("listRepoRecords() error = %v", err)
+	}
+	assertFileRecords(t, gotRepo, []FileRecord{link, file})
+
+	gotState, err := listStateRecords(stateDB)
+	if err != nil {
+		t.Fatalf("listStateRecords() error = %v", err)
+	}
+	assertStateRecords(t, gotState, []StateRecord{
+		{
+			Path:       link.Path,
+			Kind:       entryKindSymlink,
+			LinkTarget: link.LinkTarget,
+			SHA256:     link.SHA256,
+			RepoSHA:    link.SHA256,
+			Mode:       0,
+			Size:       link.Size,
+		},
+		{
+			Path:    file.Path,
+			Kind:    entryKindFile,
+			SHA256:  file.SHA256,
+			RepoSHA: file.SHA256,
+			Mode:    file.Mode,
+			Size:    file.Size,
+		},
+	})
+
+	// Transition symlink -> regular file and regular file -> symlink via upsert.
+	convertedFile := testFileRecord(link.Path, "regular now\n")
+	convertedLink := symlinkRecord(file.Path, ".zshrc.target")
+	if err := upsertRepoRecords(repoDB, []FileRecord{convertedFile, convertedLink}); err != nil {
+		t.Fatalf("upsertRepoRecords(transition) error = %v", err)
+	}
+	if err := upsertStateRecords(stateDB, []FileRecord{convertedFile, convertedLink}); err != nil {
+		t.Fatalf("upsertStateRecords(transition) error = %v", err)
+	}
+
+	gotRepo, err = listRepoRecords(repoDB)
+	if err != nil {
+		t.Fatalf("listRepoRecords(after transition) error = %v", err)
+	}
+	assertFileRecords(t, gotRepo, []FileRecord{convertedFile, convertedLink})
+}
+
+func TestOpenDBUpgradesPreviousSchemaVersionsWithExistingRows(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	state := t.TempDir()
+
+	// Seed a repo DB at goose version 2 (before kind/link_target columns).
+	seedRepoDB, err := openSQLite(repoDBPath(repo, "personal"))
+	if err != nil {
+		t.Fatalf("open seed repo db: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`INSERT INTO meta (key, value) VALUES ('profile', 'personal')`,
+		`CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, mode INTEGER NOT NULL, size INTEGER NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE tracked_dirs (path TEXT PRIMARY KEY, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE dots_schema_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, version_id INTEGER NOT NULL, is_applied INTEGER NOT NULL, tstamp TIMESTAMP DEFAULT (datetime('now')))`,
+		`INSERT INTO dots_schema_migrations (version_id, is_applied) VALUES (0, 1), (1, 1), (2, 1)`,
+		`INSERT INTO files (path, sha256, mode, size, updated_at) VALUES ('.zshrc', 'sha-old', 420, 6, '2026-07-05T00:00:00Z')`,
+	} {
+		if _, err := seedRepoDB.Exec(stmt); err != nil {
+			_ = seedRepoDB.Close()
+			t.Fatalf("seed repo db %q: %v", stmt, err)
+		}
+	}
+	if err := seedRepoDB.Close(); err != nil {
+		t.Fatalf("close seed repo db: %v", err)
+	}
+
+	// Seed a state DB at goose version 1 (before kind/link_target columns).
+	seedStateDB, err := openSQLite(stateDBPath(state, "personal"))
+	if err != nil {
+		t.Fatalf("open seed state db: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`INSERT INTO meta (key, value) VALUES ('profile', 'personal')`,
+		`CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, repo_sha256 TEXT NOT NULL, mode INTEGER NOT NULL, size INTEGER NOT NULL, applied_at TEXT NOT NULL)`,
+		`CREATE TABLE dots_schema_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, version_id INTEGER NOT NULL, is_applied INTEGER NOT NULL, tstamp TIMESTAMP DEFAULT (datetime('now')))`,
+		`INSERT INTO dots_schema_migrations (version_id, is_applied) VALUES (0, 1), (1, 1)`,
+		`INSERT INTO files (path, sha256, repo_sha256, mode, size, applied_at) VALUES ('.zshrc', 'sha-old', 'sha-old', 420, 6, '2026-07-05T00:00:00Z')`,
+	} {
+		if _, err := seedStateDB.Exec(stmt); err != nil {
+			_ = seedStateDB.Close()
+			t.Fatalf("seed state db %q: %v", stmt, err)
+		}
+	}
+	if err := seedStateDB.Close(); err != nil {
+		t.Fatalf("close seed state db: %v", err)
+	}
+
+	repoDB, err := openRepoDB(repo, "personal")
+	if err != nil {
+		t.Fatalf("openRepoDB(upgrade) error = %v", err)
+	}
+	defer func() { _ = repoDB.Close() }()
+	assertGooseVersion(t, repoDB, 3)
+
+	repoRecords, err := listRepoRecords(repoDB)
+	if err != nil {
+		t.Fatalf("listRepoRecords(upgrade) error = %v", err)
+	}
+	assertFileRecords(t, repoRecords, []FileRecord{
+		{Path: ".zshrc", Kind: entryKindFile, LinkTarget: "", SHA256: "sha-old", Mode: 0o644, Size: 6},
+	})
+
+	stateDB, err := openStateDB(state, "personal")
+	if err != nil {
+		t.Fatalf("openStateDB(upgrade) error = %v", err)
+	}
+	defer func() { _ = stateDB.Close() }()
+	assertGooseVersion(t, stateDB, 2)
+
+	stateRecords, err := listStateRecords(stateDB)
+	if err != nil {
+		t.Fatalf("listStateRecords(upgrade) error = %v", err)
+	}
+	assertStateRecords(t, stateRecords, []StateRecord{
+		{Path: ".zshrc", Kind: entryKindFile, LinkTarget: "", SHA256: "sha-old", RepoSHA: "sha-old", Mode: 0o644, Size: 6},
 	})
 }
 

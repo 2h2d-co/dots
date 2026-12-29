@@ -20,7 +20,7 @@
 - Global config only: `$XDG_CONFIG_HOME/dots/config.toml`, falling back to `~/.config/dots/config.toml`.
 - `--config PATH` and `DOTS_CONFIG=PATH` override the config path.
 - `--profile PROFILE` and `DOTS_PROFILE=PROFILE` override the active profile.
-- Copies only. Do not add symlink-based behavior.
+- Copies regular files; tracks symlinks as symlink entries without symlinking regular files into the repo.
 - Profiles are top-level directories in the configured repo.
 - Each profile has a top-level SQLite `.db` file that catalogs tracked files and SHA-256 sums.
 - Last applied state lives under `${XDG_STATE_HOME:-$HOME/.local/state}/dots/{profile}.db`.
@@ -28,8 +28,8 @@
 - `dots doctor` checks drift for all profiles in the repo.
 - `dots reindex` refuses to rewrite the repo DB when a configured git upstream has changes to pull, and it must not fetch, pull, push, commit, or otherwise manage git state.
 - `dots add [PATH]` defaults to the current directory, refuses paths inside the configured dots repo, and honors a `.dotsignore` file located in an added directory. `.dotsignore` is copied into the repo.
-- Preserve regular file contents, relative paths, and executable bits.
-- Reject symlinks, sockets, devices, and FIFOs.
+- Preserve regular file contents, relative paths, executable bits, and raw symlink target strings.
+- Reject sockets, devices, and FIFOs.
 
 ## Database migrations
 

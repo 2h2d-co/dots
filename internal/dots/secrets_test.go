@@ -3,6 +3,8 @@ package dots
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -168,5 +170,50 @@ func TestBuildSyncDiffPlanUsesCanonicalDestinationContent(t *testing.T) {
 	}
 	if strings.Contains(got, fakeNPMToken) {
 		t.Fatal("sync diff retained npm token")
+	}
+}
+
+func TestReadCanonicalHomeFileDoesNotScanSymlinkTargetContents(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	root := t.TempDir()
+	genericValue := "a1b2c3d4" + "e5f6g7h8" + "i9j0klmn" + "opqrstuv" + "wx12"
+	secretTarget := filepath.Join(root, "secret.conf")
+	writeUnitFile(t, secretTarget, "api"+"_key="+genericValue+"\n", 0o600)
+
+	linkPath := filepath.Join(root, "link.conf")
+	createUnitSymlink(t, secretTarget, linkPath)
+
+	got, err := readCanonicalHomeFile(".config/link.conf", linkPath, true)
+	if err != nil {
+		t.Fatalf("readCanonicalHomeFile(symlink to secret file) error = %v", err)
+	}
+	want := symlinkRecord(".config/link.conf", secretTarget)
+	if got.Record != want {
+		t.Fatalf("record = %+v, want %+v", got.Record, want)
+	}
+}
+
+func TestReadCanonicalHomeFileBlocksSecretInSymlinkTargetString(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	root := t.TempDir()
+	secretInTarget := "/tmp/token=" + fakeNPMToken
+	linkPath := filepath.Join(root, "bad-link")
+	createUnitSymlink(t, secretInTarget, linkPath)
+
+	_, err := readCanonicalHomeFile(".config/bad-link", linkPath, true)
+	var scanErr secretScanError
+	if !errors.As(err, &scanErr) {
+		t.Fatalf("readCanonicalHomeFile(secret in symlink target) error = %v, want secretScanError", err)
+	}
+	if strings.Contains(err.Error(), fakeNPMToken) {
+		t.Fatal("secret scan error leaked token from symlink target")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -436,10 +437,84 @@ func testFileRecord(path string, content string) FileRecord {
 func testFileRecordWithMode(path string, content string, mode int64) FileRecord {
 	return FileRecord{
 		Path:   path,
+		Kind:   entryKindFile,
 		SHA256: sha256Hex(content),
 		Mode:   mode,
 		Size:   int64(len(content)),
 	}
+}
+
+func TestAnalyzeStatusTracksSymlinksAndTransitions(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	rt := newStatusTestRuntime(t)
+	cleanLink := writeRepoTrackedSymlink(t, rt, ".pi/agent/AGENTS.md", "../../.agents/AGENTS.md")
+	homeChangedLink := writeRepoTrackedSymlink(t, rt, ".pi/agent/home-changed", "old-target")
+	fileToLink := writeRepoTrackedFile(t, rt, ".pi/agent/file-to-link", "content\n")
+	linkToFile := writeRepoTrackedSymlink(t, rt, ".pi/agent/link-to-file", "orig-target")
+	repoDriftedLink := symlinkRecord(".pi/agent/repo-drifted", "indexed-target")
+	createUnitSymlink(t, "disk-target", repoFilePath(rt, ".pi/agent/repo-drifted"))
+	createUnitSymlink(t, "untracked-target", repoFilePath(rt, ".pi/agent/repo-untracked"))
+
+	createUnitSymlink(t, "../../.agents/AGENTS.md", destinationPath(rt, cleanLink.Path))
+	createUnitSymlink(t, "new-target", destinationPath(rt, homeChangedLink.Path))
+	createUnitSymlink(t, "../../.agents/now-link", destinationPath(rt, fileToLink.Path))
+	writeDestinationFile(t, rt, linkToFile.Path, "now regular\n")
+	createUnitSymlink(t, "indexed-target", destinationPath(rt, repoDriftedLink.Path))
+
+	// Untracked symlink and symlinked directory inside tracked root must be reported as leaves.
+	writeUnitFile(t, filepath.Join(rt.Home, ".agents", "skills", "deep.md"), "deep\n", 0o644)
+	createUnitSymlink(t, "../../.agents/skills", destinationPath(rt, ".pi/agent/skills"))
+
+	records := []FileRecord{cleanLink, homeChangedLink, fileToLink, linkToFile, repoDriftedLink}
+	populateStatusDatabases(t, rt, records, records)
+	populateTrackedDirs(t, rt, []TrackedDirRecord{{Path: ".pi/agent"}})
+
+	report, _, err := analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() error = %v", err)
+	}
+	assertStatusItem(t, report.Repo, kindRepoModified, ".pi/agent/repo-drifted")
+	assertStatusItem(t, report.Repo, kindRepoUntracked, ".pi/agent/repo-untracked")
+	assertStatusItem(t, report.Home, kindHomeChanged, ".pi/agent/home-changed")
+	assertStatusItem(t, report.Home, kindHomeChanged, ".pi/agent/file-to-link")
+	assertStatusItem(t, report.Home, kindHomeChanged, ".pi/agent/link-to-file")
+	assertStatusItem(t, report.Directory, kindDirectoryUntracked, ".pi/agent/skills")
+	assertNoStatusItem(t, report.Directory, kindDirectoryUntracked, ".pi/agent/skills/deep.md")
+	assertNoStatusItem(t, report.Home, kindHomeChanged, cleanLink.Path)
+	assertNoStatusItem(t, report.Conflict, kindConflictType, fileToLink.Path)
+	assertNoStatusItem(t, report.Conflict, kindConflictType, linkToFile.Path)
+}
+
+func TestAnalyzeStatusDetectsTrackedRootReplacedBySymlink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink setup is not portable on Windows")
+	}
+
+	rt := newStatusTestRuntime(t)
+	realDir := filepath.Join(rt.Home, "real-dir")
+	if err := os.MkdirAll(realDir, 0o750); err != nil {
+		t.Fatalf("create real dir: %v", err)
+	}
+	createUnitSymlink(t, realDir, destinationPath(rt, ".config/app"))
+	populateStatusDatabases(t, rt, nil, nil)
+	populateTrackedDirs(t, rt, []TrackedDirRecord{{Path: ".config/app"}})
+
+	report, _, err := analyzeStatus(rt)
+	if err != nil {
+		t.Fatalf("analyzeStatus() error = %v", err)
+	}
+	assertStatusItem(t, report.Directory, kindDirectoryRootConflict, ".config/app")
+}
+
+func writeRepoTrackedSymlink(t *testing.T, rt *Runtime, trackedPath, target string) FileRecord {
+	t.Helper()
+	createUnitSymlink(t, target, repoFilePath(rt, trackedPath))
+	return symlinkRecord(trackedPath, target)
 }
 
 func assertStatusItem(t *testing.T, items []statusItem, kind statusKind, path string) {
