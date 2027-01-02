@@ -143,6 +143,72 @@ func TestStateDBCatalogingAndForget(t *testing.T) {
 	assertTrackedDirs(t, dirs, []TrackedDirRecord{{Path: "keepdir"}})
 }
 
+func TestForgetRecordsMatchesPathsLiterally(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		forget string
+		keep   string
+	}{
+		{name: "underscore", forget: ".config/a_b", keep: ".config/axb"},
+		{name: "percent", forget: ".config/a%b", keep: ".config/a-long-b"},
+		{name: "letter case", forget: ".config/Foo", keep: ".config/foo"},
+		{name: "non-ASCII", forget: ".config/çağrı", keep: ".config/çağrı-2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			repoDB, err := openRepoDB(t.TempDir(), "personal")
+			if err != nil {
+				t.Fatalf("openRepoDB() error = %v", err)
+			}
+			defer func() { _ = repoDB.Close() }()
+			stateDB, err := openStateDB(t.TempDir(), "personal")
+			if err != nil {
+				t.Fatalf("openStateDB() error = %v", err)
+			}
+			defer func() { _ = stateDB.Close() }()
+
+			kept := FileRecord{Path: tt.keep + "/two", Kind: entryKindFile, SHA256: "sha-two", Mode: 0o644, Size: 2}
+			records := []FileRecord{
+				{Path: tt.forget + "/one", Kind: entryKindFile, SHA256: "sha-one", Mode: 0o644, Size: 1},
+				kept,
+			}
+			if err := replaceRepoRecords(repoDB, records); err != nil {
+				t.Fatalf("replaceRepoRecords() error = %v", err)
+			}
+			if err := replaceStateRecords(stateDB, records); err != nil {
+				t.Fatalf("replaceStateRecords() error = %v", err)
+			}
+			if err := upsertTrackedDirs(repoDB, []TrackedDirRecord{{Path: tt.forget + "/sub"}, {Path: tt.keep + "/sub"}}); err != nil {
+				t.Fatalf("upsertTrackedDirs() error = %v", err)
+			}
+
+			if err := forgetRecords(repoDB, stateDB, []string{tt.forget}); err != nil {
+				t.Fatalf("forgetRecords() error = %v", err)
+			}
+
+			repoRecords, err := listRepoRecords(repoDB)
+			if err != nil {
+				t.Fatalf("listRepoRecords() error = %v", err)
+			}
+			assertFileRecords(t, repoRecords, []FileRecord{kept})
+			stateRecords, err := listStateRecords(stateDB)
+			if err != nil {
+				t.Fatalf("listStateRecords() error = %v", err)
+			}
+			assertStateRecords(t, stateRecords, []StateRecord{{Path: kept.Path, Kind: entryKindFile, SHA256: "sha-two", RepoSHA: "sha-two", Mode: 0o644, Size: 2}})
+			dirs, err := listTrackedDirs(repoDB)
+			if err != nil {
+				t.Fatalf("listTrackedDirs() error = %v", err)
+			}
+			assertTrackedDirs(t, dirs, []TrackedDirRecord{{Path: tt.keep + "/sub"}})
+		})
+	}
+}
+
 func TestUpsertStateRecordsRefreshesSelectedPaths(t *testing.T) {
 	t.Parallel()
 

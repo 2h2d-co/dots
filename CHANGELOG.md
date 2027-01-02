@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+### Fixed
+
+- `dots forget` no longer drops the records of other paths that match only as a pattern. Forgetting
+  `.config/a_b` also dropped files under `.config/axb`, and forgetting `.config/Foo` also dropped
+  files under `.config/foo`. `_`, `%`, and letter case in a path are now matched literally.
+
 ## [0.0.15] - 2026-12-29
 
 ### Added

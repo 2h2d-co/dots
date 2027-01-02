@@ -438,7 +438,7 @@ func deleteMatchingRecords(db *sql.DB, paths []string) error {
 	defer rollbackUnlessCommitted(tx)
 
 	for _, p := range paths {
-		if _, err := tx.Exec(`DELETE FROM files WHERE path = ? OR path LIKE ?`, p, p+"/%"); err != nil {
+		if _, err := tx.Exec(`DELETE FROM files WHERE path = ?1 OR substr(path, 1, length(?2)) = ?2`, p, p+"/"); err != nil {
 			return fmt.Errorf("delete records for %s: %w", p, err)
 		}
 	}
@@ -456,7 +456,7 @@ func deleteMatchingTrackedDirs(db *sql.DB, paths []string) error {
 	defer rollbackUnlessCommitted(tx)
 
 	for _, p := range paths {
-		if _, err := tx.Exec(`DELETE FROM tracked_dirs WHERE path = ? OR path LIKE ?`, p, p+"/%"); err != nil {
+		if _, err := tx.Exec(`DELETE FROM tracked_dirs WHERE path = ?1 OR substr(path, 1, length(?2)) = ?2`, p, p+"/"); err != nil {
 			return fmt.Errorf("delete tracked directories for %s: %w", p, err)
 		}
 	}
