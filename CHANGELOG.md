@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) st
 
 ## Unreleased
 
+## [0.0.16] - 2027-01-02
+
 ### Fixed
 
 - `dots forget` no longer drops the records of other paths that match only as a pattern. Forgetting
